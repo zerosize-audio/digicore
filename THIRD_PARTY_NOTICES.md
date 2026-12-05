@@ -1,0 +1,56 @@
+# Third-party notices
+
+Digicore includes or is built from the following third-party work.
+
+## Pikocore firmware
+
+Digicore's sound engine is a Rust port of the Pikocore firmware by Zack Scholl / Infinite Digits,
+<https://github.com/schollz/pikocore>, used under the MIT licence:
+
+```text
+MIT License
+
+Copyright (c) 2023 Zack Scholl
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Geist and Geist Mono
+
+The editor's fonts, by Vercel, under the SIL Open Font License 1.1. The full text is in
+[`crates/plugin/assets/fonts/OFL-Geist.txt`](crates/plugin/assets/fonts/OFL-Geist.txt) and ships with every release.
+
+## Libraries
+
+| Library | Licence | Notes |
+| --- | --- | --- |
+| [nih-plug](https://github.com/robbert-vdh/nih-plug) | ISC | Plugin framework and `nih_plug_egui` (patched copy in `crates/plugin/vendor/nih_plug_egui`) |
+| [vst3-sys](https://github.com/RustAudio/vst3-sys) | GPL-3.0 | VST3 bindings, used through nih-plug; the reason the plugin crate is GPL-3.0 |
+| [clap-wrapper](https://crates.io/crates/clap-wrapper) | MIT | Audio Unit (v2) export on macOS |
+| [baseview](https://github.com/RustAudio/baseview) | MIT OR Apache-2.0 | Patched copy in `crates/plugin/vendor/baseview` |
+| [egui-baseview](https://github.com/BillyDM/egui-baseview) | MIT | Patched copy in `crates/plugin/vendor/egui-baseview` |
+| [egui](https://github.com/emilk/egui) | MIT OR Apache-2.0 | Immediate-mode GUI |
+
+Every other Rust dependency and its licence is listed in the two `Cargo.lock` files; `cargo about`
+or `cargo license` produce the full list.
+
+## Trademarks
+
+Pikocore and Infinite Digits are names of their respective owners. Digicore is an independent
+project and is not affiliated with or endorsed by them.

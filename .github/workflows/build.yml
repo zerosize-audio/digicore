@@ -1,0 +1,249 @@
+name: build
+
+# Every push and pull request builds every plugin format on every system and uploads the bundles as
+# workflow artifacts. A push to main whose crates/plugin/Cargo.toml version has no tag yet also tags
+# v<version> and publishes a GitHub release with the three zips.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Pushes to main queue (they may release); anything else cancels its own superseded runs.
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'release' || format('build-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: |
+          version=$(grep -m1 '^version' crates/plugin/Cargo.toml | sed -E 's/^version *= *"([^"]+)".*/\1/')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" != push ] || [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # ls-remote exits 2 when the ref is absent; any other failure must fail the job.
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null
+          rc=$?
+          set -e
+          case $rc in
+            0) echo "release=false" >> "$GITHUB_OUTPUT"; echo "tag v$version exists, not releasing" ;;
+            2) echo "release=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "git ls-remote failed with $rc"; exit "$rc" ;;
+          esac
+
+  lint:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libgl-dev libjack-dev \
+            libx11-xcb-dev libxcb1-dev libxcb-dri2-0-dev libxcb-icccm4-dev libxcursor-dev \
+            libxkbcommon-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            crates/plugin -> target
+            . -> target
+      - name: rustfmt
+        run: |
+          cargo fmt --check
+          (cd crates/plugin && cargo fmt --all --check)
+      - name: clippy
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          (cd crates/plugin && cargo clippy --no-deps --workspace --all-targets -- -D warnings)
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            label: macOS
+            targets: x86_64-apple-darwin
+          - os: windows-latest
+            label: Windows
+            targets: ""
+          - os: ubuntu-22.04
+            label: Linux
+            targets: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libgl-dev libjack-dev \
+            libx11-xcb-dev libxcb1-dev libxcb-dri2-0-dev libxcb-icccm4-dev libxcursor-dev \
+            libxkbcommon-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            crates/plugin -> target
+            . -> target
+
+      - name: Test core crates
+        run: cargo test --workspace
+
+      - name: Test plugin
+        working-directory: crates/plugin
+        run: cargo test --workspace
+
+      - name: Bundle (macOS universal)
+        if: runner.os == 'macOS'
+        working-directory: crates/plugin
+        run: |
+          cargo xtask bundle-universal digicore-plugin --release
+          lipo -create -output target/bundled/digicore-standalone \
+            target/x86_64-apple-darwin/release/digicore-standalone \
+            target/aarch64-apple-darwin/release/digicore-standalone
+
+      - name: Validate AU (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        working-directory: crates/plugin
+        run: |
+          set -euo pipefail
+          codesign --verify --deep --strict "target/bundled/Digicore.component"
+          dest="$HOME/Library/Audio/Plug-Ins/Components"
+          mkdir -p "$dest"
+          rm -rf "$dest/Digicore.component"
+          cp -R "target/bundled/Digicore.component" "$dest/"
+          # Drop the stale registry so auval sees the freshly copied component.
+          killall -9 AudioComponentRegistrar || true
+          for arch in arm64 x86_64; do
+            log="$RUNNER_TEMP/auval-$arch.log"
+            arch "-$arch" auval -v aumu Dgcr Mykt 2>&1 | tee "$log"
+            grep -q 'AU VALIDATION SUCCEEDED' "$log" || { echo "auval ($arch) did not succeed"; exit 1; }
+          done
+
+      - name: Bundle
+        if: runner.os != 'macOS'
+        working-directory: crates/plugin
+        run: |
+          cargo xtask bundle digicore-plugin --release
+          exe=digicore-standalone
+          [ "$RUNNER_OS" = Windows ] && exe=digicore-standalone.exe
+          cp "target/release/$exe" target/bundled/
+
+      - name: Package
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          LABEL: ${{ matrix.label }}
+        run: |
+          set -euo pipefail
+          name="Digicore-${VERSION}-${LABEL}"
+          stage="stage/$name"
+          bundled=crates/plugin/target/bundled
+          rm -rf stage dist && mkdir -p "$stage" dist
+          # cp -a keeps symlinks inside the bundles; the macOS bundles also keep their signature.
+          cp -a "$bundled/Digicore.vst3" "$bundled/Digicore.clap" "$stage/"
+          cp LICENSE-GPL-3.0 THIRD_PARTY_NOTICES.md "$stage/"
+          cp crates/plugin/assets/fonts/OFL-Geist.txt "$stage/"
+          case "$LABEL" in
+            macOS)
+              cp -a "$bundled/Digicore.component" "$stage/"
+              cp "$bundled/digicore-standalone" "$stage/Digicore Standalone"
+              cat > "$stage/INSTALL.txt" <<'EOF'
+          Digicore for macOS
+
+          Copy the plugins to:
+            VST3: ~/Library/Audio/Plug-Ins/VST3/
+            CLAP: ~/Library/Audio/Plug-Ins/CLAP/
+            AU:   ~/Library/Audio/Plug-Ins/Components/
+          "Digicore Standalone" runs without a DAW.
+
+          The build is not notarized. If macOS refuses to load it, run:
+            xattr -dr com.apple.quarantine "<path to the bundle>"
+          EOF
+              ditto -c -k --keepParent "$stage" "dist/$name.zip"
+              ;;
+            Windows)
+              cp "$bundled/digicore-standalone.exe" "$stage/Digicore Standalone.exe"
+              cat > "$stage/INSTALL.txt" <<'EOF'
+          Digicore for Windows
+
+          Copy the plugins to:
+            VST3: C:\Program Files\Common Files\VST3\
+            CLAP: C:\Program Files\Common Files\CLAP\
+          "Digicore Standalone.exe" runs without a DAW.
+          EOF
+              (cd stage && 7z a -tzip "../dist/$name.zip" "$name" > /dev/null)
+              ;;
+            Linux)
+              cp "$bundled/digicore-standalone" "$stage/digicore-standalone"
+              cat > "$stage/INSTALL.txt" <<'EOF'
+          Digicore for Linux
+
+          Copy the plugins to:
+            VST3: ~/.vst3/
+            CLAP: ~/.clap/
+          ./digicore-standalone runs without a DAW (JACK or ALSA).
+          EOF
+              (cd stage && zip -r -y -q "../dist/$name.zip" "$name")
+              ;;
+          esac
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Digicore-${{ matrix.label }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    needs: [version, lint, build]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Digicore-*
+          merge-multiple: true
+          path: dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.version.outputs.version }}
+          name: Digicore ${{ needs.version.outputs.version }}
+          files: dist/*.zip
+          body: |
+            Builds for macOS (universal), Windows and Linux: CLAP, VST3, the Audio Unit on macOS, and a standalone app.
+            Setup and details: ${{ github.server_url }}/${{ github.repository }}#readme

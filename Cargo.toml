@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+# Core crates (MIT OR Apache-2.0). The plugin in crates/plugin is its own workspace.
+members = ["crates/digicore-machine"]
+exclude = ["crates/plugin"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.97"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+cast_possible_truncation = "allow"
+cast_lossless = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+
+[profile.release]
+debug = 1
+
+[profile.dev]
+opt-level = 1
