@@ -1,4 +1,4 @@
-//! Digicore plugin: CLAP, VST3, an Audio Unit (v2) on macOS, and a standalone.
+//! digicore plugin: CLAP, VST3, an Audio Unit (v2) on macOS, and a standalone.
 //!
 //! The formats, bundles, IDs and editor window are in place; the sound engine (`digicore-machine`)
 //! still renders silence.
@@ -72,7 +72,7 @@ impl Default for Digicore {
 }
 
 impl Plugin for Digicore {
-    const NAME: &'static str = "Digicore";
+    const NAME: &'static str = "digicore";
     const VENDOR: &'static str = "zerosize audio";
     const URL: &'static str = "https://github.com/zerosize-audio/digicore";
     const EMAIL: &'static str = "";

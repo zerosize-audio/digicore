@@ -139,11 +139,11 @@ jobs:
         working-directory: crates/plugin
         run: |
           set -euo pipefail
-          codesign --verify --deep --strict "target/bundled/Digicore.component"
+          codesign --verify --deep --strict "target/bundled/digicore.component"
           dest="$HOME/Library/Audio/Plug-Ins/Components"
           mkdir -p "$dest"
-          rm -rf "$dest/Digicore.component"
-          cp -R "target/bundled/Digicore.component" "$dest/"
+          rm -rf "$dest/digicore.component"
+          cp -R "target/bundled/digicore.component" "$dest/"
           # Drop the stale registry so auval sees the freshly copied component.
           killall -9 AudioComponentRegistrar || true
           for arch in arm64 x86_64; do
@@ -167,26 +167,26 @@ jobs:
           LABEL: ${{ matrix.label }}
         run: |
           set -euo pipefail
-          name="Digicore-${VERSION}-${LABEL}"
+          name="digicore-${VERSION}-${LABEL}"
           stage="stage/$name"
           bundled=crates/plugin/target/bundled
           rm -rf stage dist && mkdir -p "$stage" dist
           # cp -a keeps symlinks inside the bundles; the macOS bundles also keep their signature.
-          cp -a "$bundled/Digicore.vst3" "$bundled/Digicore.clap" "$stage/"
+          cp -a "$bundled/digicore.vst3" "$bundled/digicore.clap" "$stage/"
           cp LICENSE-GPL-3.0 THIRD_PARTY_NOTICES.md "$stage/"
           cp crates/plugin/assets/fonts/OFL-Geist.txt "$stage/"
           case "$LABEL" in
             macOS)
-              cp -a "$bundled/Digicore.component" "$stage/"
-              cp "$bundled/digicore-standalone" "$stage/Digicore Standalone"
+              cp -a "$bundled/digicore.component" "$stage/"
+              cp "$bundled/digicore-standalone" "$stage/digicore standalone"
               cat > "$stage/INSTALL.txt" <<'EOF'
-          Digicore for macOS
+          digicore for macOS
 
           Copy the plugins to:
             VST3: ~/Library/Audio/Plug-Ins/VST3/
             CLAP: ~/Library/Audio/Plug-Ins/CLAP/
             AU:   ~/Library/Audio/Plug-Ins/Components/
-          "Digicore Standalone" runs without a DAW.
+          "digicore standalone" runs without a DAW.
 
           The build is not notarized. If macOS refuses to load it, run:
             xattr -dr com.apple.quarantine "<path to the bundle>"
@@ -194,21 +194,21 @@ jobs:
               ditto -c -k --keepParent "$stage" "dist/$name.zip"
               ;;
             Windows)
-              cp "$bundled/digicore-standalone.exe" "$stage/Digicore Standalone.exe"
+              cp "$bundled/digicore-standalone.exe" "$stage/digicore standalone.exe"
               cat > "$stage/INSTALL.txt" <<'EOF'
-          Digicore for Windows
+          digicore for Windows
 
           Copy the plugins to:
             VST3: C:\Program Files\Common Files\VST3\
             CLAP: C:\Program Files\Common Files\CLAP\
-          "Digicore Standalone.exe" runs without a DAW.
+          "digicore standalone.exe" runs without a DAW.
           EOF
               (cd stage && 7z a -tzip "../dist/$name.zip" "$name" > /dev/null)
               ;;
             Linux)
               cp "$bundled/digicore-standalone" "$stage/digicore-standalone"
               cat > "$stage/INSTALL.txt" <<'EOF'
-          Digicore for Linux
+          digicore for Linux
 
           Copy the plugins to:
             VST3: ~/.vst3/
@@ -222,7 +222,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Digicore-${{ matrix.label }}
+          name: digicore-${{ matrix.label }}
           path: dist/*.zip
           if-no-files-found: error
 
@@ -235,14 +235,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: Digicore-*
+          pattern: digicore-*
           merge-multiple: true
           path: dist
 
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.version.outputs.version }}
-          name: Digicore ${{ needs.version.outputs.version }}
+          name: digicore ${{ needs.version.outputs.version }}
           files: dist/*.zip
           body: |
             Builds for macOS (universal), Windows and Linux: CLAP, VST3, the Audio Unit on macOS, and a standalone app.

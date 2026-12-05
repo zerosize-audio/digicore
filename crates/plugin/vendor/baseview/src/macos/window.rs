@@ -79,7 +79,7 @@ impl WindowInner {
                 let window_state = Rc::from_raw(state_ptr as *mut WindowState);
 
                 // Tell the handler while the window and its GL context still exist, so it can
-                // release GL objects in that context. Patched for Digicore (see
+                // release GL objects in that context. Patched for digicore (see
                 // vendor/README.md); skipped if the handler is already borrowed.
                 if let Ok(mut handler) = window_state.window_handler.try_borrow_mut() {
                     let mut window = crate::Window::new(Window { inner: self });

@@ -37,7 +37,7 @@ pub struct GlContext {
     view: id,
     context: id,
     /// The CGL context that was current before the last `make_current`, restored by
-    /// `make_not_current`. Patched for Digicore (see vendor/README.md): the host's GL
+    /// `make_not_current`. Patched for digicore (see vendor/README.md): the host's GL
     /// context (VCV Rack draws with its own) must survive an editor frame.
     previous: Cell<CglContextObj>,
 }

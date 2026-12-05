@@ -19,7 +19,7 @@ plugin editor closed.
 
 ## Changes
 
-Search for "Patched for Digicore" to find them.
+Search for "Patched for digicore" to find them.
 
 - `baseview/src/gl/macos.rs`: `make_current` saves the host's current CGL context and `make_not_current`
   restores it instead of clearing it. `Drop` restores it too if its own context is still current.

@@ -1,7 +1,7 @@
 [package]
 name = "digicore-plugin"
 version = "0.0.1"
-description = "Digicore: CLAP, VST3 and (macOS) AU instrument, a lo-fi break mangler based on the Pikocore firmware"
+description = "digicore: CLAP, VST3 and (macOS) AU instrument, a lo-fi break mangler based on the Pikocore firmware"
 edition = "2024"
 rust-version = "1.97"
 license = "GPL-3.0-only"

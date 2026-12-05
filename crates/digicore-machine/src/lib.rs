@@ -1,4 +1,4 @@
-//! Digicore machine: the emulated box behind a block-processing API.
+//! digicore machine: the emulated box behind a block-processing API.
 //!
 //! For now [`Machine`] renders silence: the firmware port, the PWM DAC model and host sync are not
 //! written yet. The plugin formats, bundling and CI already run end to end on top of it.

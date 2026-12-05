@@ -722,7 +722,7 @@ fn points_for(native: Pos2, zoom: f32) -> Pos2 {
     native / zoom
 }
 
-/// Patched for Digicore: keeps the pointer while a drag leaves the window. macOS reports the
+/// Patched for digicore: keeps the pointer while a drag leaves the window. macOS reports the
 /// cursor leaving even while a button is held (the tracking area is enabled during drags), and egui
 /// takes `PointerGone` as the end of the pointer, so a resize grip pulled outward stopped at once
 /// and a button released outside the window stayed down in egui. While buttons are held the pointer

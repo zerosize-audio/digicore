@@ -6,7 +6,7 @@
 //! which is the main digicore workspace above this crate. This crate is its own workspace, so the
 //! build and bundle steps are called directly from its folder instead.
 //!
-//! On macOS a `Digicore.component` (Audio Unit v2) is written next to the CLAP and VST3
+//! On macOS a `digicore.component` (Audio Unit v2) is written next to the CLAP and VST3
 //! bundles. nih-plug has no AU support: the component reuses the CLAP binary, which also exports
 //! `GetPluginFactoryAUV2` (see `clap_wrapper::export_auv2!` in the plugin crate), and only needs
 //! its own Info.plist.
@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::Command;
 
 const PACKAGE: &str = "digicore-plugin";
-const NAME: &str = "Digicore";
+const NAME: &str = "digicore";
 
 fn main() -> nih_plug_xtask::Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -119,7 +119,7 @@ fn au_info_plist(version: &str, packed: u32) -> String {
     p
 }
 
-/// Builds `<bundled>/Digicore.component` from the CLAP bundle's binary and ad-hoc signs it.
+/// Builds `<bundled>/digicore.component` from the CLAP bundle's binary and ad-hoc signs it.
 fn write_component(bundled: &Path, version: &str) -> std::io::Result<()> {
     let source = bundled.join(format!("{NAME}.clap/Contents/MacOS/{NAME}"));
     let binary = std::fs::read(&source).map_err(|e| {
@@ -181,7 +181,7 @@ mod tests {
             "<string>aumu</string>",
             "<string>Dgcr</string>",
             "<string>Mykt</string>",
-            "<string>zerosize: Digicore</string>",
+            "<string>zerosize: digicore</string>",
             "<string>GetPluginFactoryAUV2</string>",
             "<string>com.zerosize.digicore.component</string>",
             "<integer>259</integer>",
@@ -201,7 +201,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("digicore-au-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let err = write_component(&dir, "0.1.3").unwrap_err();
-        assert!(err.to_string().contains("Digicore.clap"), "{err}");
+        assert!(err.to_string().contains("digicore.clap"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -209,12 +209,12 @@ mod tests {
     fn write_component_lays_out_the_bundle() {
         let dir = std::env::temp_dir().join(format!("digicore-au-layout-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let macos = dir.join("Digicore.clap/Contents/MacOS");
+        let macos = dir.join("digicore.clap/Contents/MacOS");
         std::fs::create_dir_all(&macos).unwrap();
-        std::fs::write(macos.join("Digicore"), b"fake binary").unwrap();
+        std::fs::write(macos.join("digicore"), b"fake binary").unwrap();
         write_component(&dir, "0.1.3").unwrap();
-        let contents = dir.join("Digicore.component/Contents");
-        let exe = contents.join("MacOS/Digicore");
+        let contents = dir.join("digicore.component/Contents");
+        let exe = contents.join("MacOS/digicore");
         assert_eq!(std::fs::read(&exe).unwrap(), b"fake binary");
         #[cfg(unix)]
         {

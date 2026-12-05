@@ -1,10 +1,10 @@
 # Third-party notices
 
-Digicore includes or is built from the following third-party work.
+digicore includes or is built from the following third-party work.
 
 ## Pikocore firmware
 
-Digicore's sound engine is a Rust port of the Pikocore firmware by Zack Scholl / Infinite Digits,
+digicore's sound engine is a Rust port of the Pikocore firmware by Zack Scholl / Infinite Digits,
 <https://github.com/schollz/pikocore>, used under the MIT licence:
 
 ```text
@@ -52,5 +52,5 @@ or `cargo license` produce the full list.
 
 ## Trademarks
 
-Pikocore and Infinite Digits are names of their respective owners. Digicore is an independent
+Pikocore and Infinite Digits are names of their respective owners. digicore is an independent
 project and is not affiliated with or endorsed by them.

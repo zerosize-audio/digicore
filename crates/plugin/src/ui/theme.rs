@@ -1,4 +1,4 @@
-//! Colour tokens and fonts of the Digicore editor.
+//! Colour tokens and fonts of the digicore editor.
 //!
 //! Near-black ground, light line ink, grey hairlines and one orange accent that marks the single
 //! active thing on screen (selected selector position, playing slice, active page, edited value).

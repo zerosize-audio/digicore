@@ -73,7 +73,7 @@ impl Renderer {
 
     /// Delete the painter's GL objects, made current in baseview's context and restored after.
     /// Called from the window's `WillClose`, while that context still exists. Patched for
-    /// Digicore (see vendor/README.md).
+    /// digicore (see vendor/README.md).
     pub fn destroy(&mut self, window: &Window) {
         if self.destroyed {
             return;
