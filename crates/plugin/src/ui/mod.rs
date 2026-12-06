@@ -242,6 +242,7 @@ fn update(ctx: &egui::Context, setter: &ParamSetter, gui: &mut Gui) {
     if shared.gui_pads.load(Ordering::Relaxed) != pads {
         shared.gui_pads.store(pads, Ordering::Release);
     }
+    shared.editor_frame.fetch_add(1, Ordering::Relaxed);
     ctx.request_repaint_after(Duration::from_millis(16));
 }
 

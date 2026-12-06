@@ -68,6 +68,9 @@ pub struct Shared {
     pub snapshot: Mutex<UiSnapshot>,
     /// Pads held with the mouse or computer keyboard (bit per pad).
     pub gui_pads: AtomicU8,
+    /// Incremented by the editor on every frame. The audio thread ignores [`Self::gui_pads`] once
+    /// it stops moving, so a pad held while the window closes does not stay held.
+    pub editor_frame: AtomicU32,
     /// The bank being edited (source of truth for the bank page and for saving).
     pub bank: RwLock<Bank>,
     /// Incremented on every bank edit; the editor redraws lists from it.
@@ -100,6 +103,7 @@ impl Shared {
             Self {
                 snapshot: Mutex::new(UiSnapshot::default()),
                 gui_pads: AtomicU8::new(0),
+                editor_frame: AtomicU32::new(0),
                 bank: RwLock::new(Bank::default()),
                 bank_serial: AtomicU32::new(0),
                 busy: AtomicBool::new(false),

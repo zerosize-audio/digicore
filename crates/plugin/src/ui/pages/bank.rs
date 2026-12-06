@@ -74,14 +74,7 @@ pub fn crop_sample(sample: &mut Sample, crop: (f32, f32)) {
     let a = ((crop.0.clamp(0.0, 1.0) * len as f32) as usize).min(len - 1);
     let b = ((crop.1.clamp(0.0, 1.0) * len as f32).round() as usize).clamp(a + 1, len);
     let kept = b - a;
-    sample.pcm = sample.pcm[a..b].to_vec();
-    sample.peak = sample
-        .pcm
-        .iter()
-        .map(|&v| (i16::from(v) - 128).unsigned_abs())
-        .max()
-        .unwrap_or(0)
-        .min(128) as u8;
+    sample.crop(a, b);
     let beats = (f64::from(sample.beats) * kept as f64 / len as f64).round();
     sample.beats = (beats as u16).max(1);
 }
