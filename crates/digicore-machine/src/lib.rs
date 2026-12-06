@@ -217,6 +217,8 @@ pub struct Machine {
     peak: f32,
     led_on: [u32; 8],
     led_frames: u32,
+    trigger_note: Option<u8>,
+    trigger: bool,
 }
 
 impl Default for Machine {
@@ -253,6 +255,8 @@ impl Machine {
             peak: 0.0,
             led_on: [0; 8],
             led_frames: 0,
+            trigger_note: None,
+            trigger: false,
         };
         machine.power_on();
         machine
@@ -396,6 +400,12 @@ impl Machine {
                 }
             }
         }
+    }
+
+    /// Sends the trigger output as this MIDI note (on at the rising edge, off at the falling
+    /// edge), or nothing with `None`.
+    pub fn set_trigger_note(&mut self, note: Option<u8>) {
+        self.trigger_note = note.map(|n| n & 0x7f);
     }
 
     /// Releases every pad held by MIDI.
@@ -584,6 +594,18 @@ impl Machine {
                     });
                 }
                 self.io.midi.clear();
+            }
+            let trigger = self.io.trigger();
+            if trigger != self.trigger {
+                self.trigger = trigger;
+                if let Some(note) = self.trigger_note {
+                    midi_out(MidiOut {
+                        offset: i as u32,
+                        status: if trigger { 0x90 } else { 0x80 },
+                        data1: note,
+                        data2: if trigger { 100 } else { 0 },
+                    });
+                }
             }
             for &s in self.dac.push_period(level).as_slice() {
                 if i < out.len() {

@@ -1,12 +1,15 @@
 //! Host parameters and the state saved with the project.
 
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
 use serde::{Deserialize, Serialize};
 
 use crate::EDITOR_SIZE;
+
+/// Size of the firmware's settings page.
+pub const SETTINGS_PAGE: usize = 256;
 
 /// Clock source for the firmware's eighth-note transport.
 #[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,8 +174,6 @@ pub struct PersistedState {
     pub state_version: u32,
     /// The hardware bank blob, zstd-compressed, base64. Empty = factory bank.
     pub bank_zstd_b64: String,
-    /// The firmware's 256-byte settings page (saved settings, sequencer memory), base64.
-    pub settings_b64: String,
     /// MIDI note per pad.
     pub pad_notes: [u8; PADS],
     /// MIDI CC map.
@@ -193,7 +194,6 @@ impl Default for PersistedState {
         Self {
             state_version: STATE_VERSION,
             bank_zstd_b64: String::new(),
-            settings_b64: String::new(),
             pad_notes: DEFAULT_PAD_NOTES,
             cc_map: DEFAULT_CC_MAP,
             trigger_note: None,
@@ -210,6 +210,11 @@ pub struct DigicoreParams {
 
     #[persist = "digicore-state"]
     pub state: Arc<RwLock<PersistedState>>,
+
+    /// The firmware's 256-byte settings page (saved settings and sequencer memory), as the box
+    /// last wrote it; empty = erased. The audio thread copies into it without allocating.
+    #[persist = "settings-page"]
+    pub settings_page: Arc<Mutex<Vec<u8>>>,
 
     /// Selector, 1-8 (ADC0).
     #[id = "selector"]
@@ -260,6 +265,7 @@ impl Default for DigicoreParams {
         Self {
             editor_state: EguiState::from_size(EDITOR_SIZE.0, EDITOR_SIZE.1),
             state: Arc::new(RwLock::new(PersistedState::default())),
+            settings_page: Arc::new(Mutex::new(Vec::with_capacity(SETTINGS_PAGE))),
             selector: IntParam::new("Selector", 1, IntRange::Linear { min: 1, max: 8 }),
             knob_a: FloatParam::new("Function A", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_value_to_string(formatters::v2s_f32_percentage(0))

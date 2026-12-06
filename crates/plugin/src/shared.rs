@@ -12,54 +12,7 @@ use std::sync::{Mutex, RwLock};
 use digicore_bank::Bank;
 use digicore_machine::UiSnapshot;
 
-/// Messages to the audio thread.
-#[derive(Debug)]
-pub enum Command {
-    /// Replace the bank with this hardware blob.
-    SetBank(Box<[u8]>),
-    /// Replace the firmware's settings page (sequencer memory and saved settings).
-    SetSettings(Box<[u8; 256]>),
-    /// Clear the sequencer memory.
-    ClearSequencer,
-    /// Start previewing a bank sample (raw, at its own speed), or stop with `None`.
-    Preview(Option<u16>),
-    /// Fire one of the firmware's four-pad key combos (as if the pads were pressed together).
-    Combo(Combo),
-    /// Jump straight to a bank sample (the hero chevrons), as selector 1 / knob A would.
-    SelectSample(u16),
-    /// Set the BREAK amount directly (selector 1 / knob B semantics), knob value 0..=4095.
-    SetBreak(u16),
-}
-
-/// The firmware's key combos.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Combo {
-    /// Pads 2+3+6+7: toggle lock clock.
-    LockClock,
-    /// Pads 1+2+7+8: reset the break effects.
-    ResetFx,
-    /// Pads 1+4+5+8: start/stop.
-    StartStop,
-}
-
-impl Combo {
-    /// The pads (bit per pad) the combo holds.
-    #[must_use]
-    pub fn mask(self) -> u8 {
-        match self {
-            Combo::LockClock => 0b0110_0110,
-            Combo::ResetFx => 0b1100_0011,
-            Combo::StartStop => 0b1001_1001,
-        }
-    }
-}
-
-/// Buffers handed back by the audio thread to be dropped elsewhere.
-#[derive(Debug)]
-pub enum Garbage {
-    Bank(Box<[u8]>),
-    Settings(Box<[u8; 256]>),
-}
+pub use digicore_machine::{Combo, Command, Garbage};
 
 const RING: usize = 16;
 
