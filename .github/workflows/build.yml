@@ -173,6 +173,60 @@ jobs:
           [ "$RUNNER_OS" = Windows ] && exe=digicore-standalone.exe
           cp "target/release/$exe" target/bundled/
 
+      - name: Long and release-only tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          # 1000 fuzz runs of the firmware port against the original C++.
+          cargo test --release -p digicore-fw --test equivalence -- --ignored
+          # Release builds only: the debug build installs nih-plug's own allocator.
+          (cd crates/plugin && cargo test --release --test no_alloc)
+
+      - name: Install validators
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/validators"
+          mkdir -p "$tools"
+          cargo install --locked --git https://github.com/free-audio/clap-validator \
+            --rev 1ca4c22f3214089d8c422a8df096d977adfe7ce7 clap-validator --root "$tools"
+          case "$RUNNER_OS" in
+            Linux) zip=pluginval_Linux.zip ;;
+            macOS) zip=pluginval_macOS.zip ;;
+            Windows) zip=pluginval_Windows.zip ;;
+          esac
+          curl -fsSL -o "$tools/pluginval.zip" \
+            "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/$zip"
+          (cd "$tools" && unzip -q pluginval.zip)
+          # Steinberg's validator, built from the VST3 SDK without VSTGUI or examples.
+          git clone -q --depth 1 --branch v3.8.1_build_84 https://github.com/steinbergmedia/vst3sdk "$tools/vst3sdk"
+          git -C "$tools/vst3sdk" submodule update -q --init --depth 1 base cmake pluginterfaces public.sdk
+          cmake -S "$tools/vst3sdk" -B "$tools/vst3sdk/build" -DCMAKE_BUILD_TYPE=Release \
+            -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ADD_VSTGUI=OFF \
+            -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=OFF \
+            -DSMTG_RUN_VST_VALIDATOR=OFF > "$tools/cmake.log"
+          cmake --build "$tools/vst3sdk/build" --config Release --target validator -j 4 > "$tools/build.log"
+
+      - name: Validate plugins
+        timeout-minutes: 30
+        working-directory: crates/plugin/target/bundled
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/validators"
+          case "$RUNNER_OS" in
+            macOS) pluginval="$tools/pluginval.app/Contents/MacOS/pluginval" ;;
+            Windows) pluginval="$tools/pluginval.exe" ;;
+            *) pluginval="$tools/pluginval" ;;
+          esac
+          validator=$(find "$tools/vst3sdk/build/bin" -type f \( -name validator -o -name validator.exe \) | head -1)
+          "$tools/bin/clap-validator" validate --only-failed digicore.clap
+          "$validator" digicore.vst3
+          "$pluginval" --strictness-level 10 --skip-gui-tests --validate-in-process --timeout-ms 300000 \
+            --validate digicore.vst3
+          if [ "$RUNNER_OS" = macOS ]; then
+            "$pluginval" --strictness-level 10 --skip-gui-tests --validate-in-process --timeout-ms 300000 \
+              --validate "$HOME/Library/Audio/Plug-Ins/Components/digicore.component"
+          fi
+
       - name: Package
         env:
           VERSION: ${{ needs.version.outputs.version }}

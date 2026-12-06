@@ -11,7 +11,7 @@ publish = false
 # backends that should stay out of the core crates' dependency resolution. Build it from this folder.
 [workspace]
 members = [".", "xtask"]
-exclude = ["vendor/baseview", "vendor/egui-baseview", "vendor/nih_plug_egui"]
+exclude = ["vendor/baseview", "vendor/egui-baseview", "vendor/nih_plug", "vendor/nih_plug_egui"]
 resolver = "3"
 
 [lib]
@@ -58,4 +58,5 @@ baseview = { path = "vendor/baseview" }
 egui-baseview = { path = "vendor/egui-baseview" }
 
 [patch."https://github.com/robbert-vdh/nih-plug"]
+nih_plug = { path = "vendor/nih_plug" }
 nih_plug_egui = { path = "vendor/nih_plug_egui" }

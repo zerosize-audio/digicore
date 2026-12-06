@@ -1,6 +1,6 @@
 # Vendored crates
 
-Three crates of the editor stack are patched here through `[patch]` entries in `../Cargo.toml`. Each copy
+Four crates are patched here through `[patch]` entries in `../Cargo.toml`. Each copy
 is the upstream source at the revision in `Cargo.lock`, with `.git` and `.github` removed and the licence
 files kept.
 
@@ -8,6 +8,7 @@ files kept.
 | --- | --- | --- |
 | `baseview` | [RustAudio/baseview](https://github.com/RustAudio/baseview) | `9a0b42c09d712777b2edb4c5e0cb6baf21e988f0` (also replaces `579130ec…`, used by nih-plug's standalone wrapper) |
 | `egui-baseview` | [BillyDM/egui-baseview](https://github.com/BillyDM/egui-baseview) | `ec70c3fe6b2f070dcacbc22924431edbe24bd1c0` |
+| `nih_plug` | [robbert-vdh/nih-plug](https://github.com/robbert-vdh/nih-plug) (with `nih_plug_derive`) | `de421011f41a6d10fc8c7a6084e4f4dee0143683` |
 | `nih_plug_egui` | [robbert-vdh/nih-plug](https://github.com/robbert-vdh/nih-plug) | `de421011f41a6d10fc8c7a6084e4f4dee0143683` |
 
 ## Why
@@ -33,3 +34,7 @@ Search for "Patched for digicore" to find them.
   for a new window size when the UI scale changes.
 - `nih_plug_egui/Cargo.toml`: depends on `egui-baseview` without default features, so egui's bundled
   fonts (Ubuntu-Light, Hack, emoji fonts) stay out of the binary. The editor ships Geist only.
+- `nih_plug/src/wrapper/clap/wrapper.rs`: after the host loads a saved state, the plugin asks the host to
+  rescan parameter values (nih-plug already did this when the plugin changed its own state), and a state
+  stream claiming more than 256 MiB is refused instead of allocated. Both were caught by `clap-validator`.
+  The copy has no `[workspace]` or `[profile]` sections.

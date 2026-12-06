@@ -41,7 +41,7 @@ egui's own bundled fonts are not included in the build.
 
 | Library | Licence | Notes |
 | --- | --- | --- |
-| [nih-plug](https://github.com/robbert-vdh/nih-plug) | ISC | Plugin framework and `nih_plug_egui` (patched copy in `crates/plugin/vendor/nih_plug_egui`) |
+| [nih-plug](https://github.com/robbert-vdh/nih-plug) | ISC | Plugin framework and `nih_plug_egui` (patched copies in `crates/plugin/vendor/nih_plug` and `crates/plugin/vendor/nih_plug_egui`) |
 | [vst3-sys](https://github.com/RustAudio/vst3-sys) | GPL-3.0 | VST3 bindings, used through nih-plug; the reason the plugin crate is GPL-3.0 |
 | [clap-wrapper](https://crates.io/crates/clap-wrapper) | MIT | Audio Unit (v2) export on macOS |
 | [baseview](https://github.com/RustAudio/baseview) | MIT OR Apache-2.0 | Patched copy in `crates/plugin/vendor/baseview` |
