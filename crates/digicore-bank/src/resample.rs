@@ -46,14 +46,10 @@ fn kernel(u: f64) -> f64 {
 /// Dot product with eight independent lanes (vectorisable, and still a fixed summation order).
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     let mut acc = [0f32; 8];
-    let (ac, bc) = (a.chunks_exact(8), b.chunks_exact(8));
-    let tail: f32 = ac
-        .remainder()
-        .iter()
-        .zip(bc.remainder())
-        .map(|(x, y)| x * y)
-        .sum();
-    for (x, y) in ac.zip(bc) {
+    let (ac, ar) = a.as_chunks::<8>();
+    let (bc, br) = b.as_chunks::<8>();
+    let tail: f32 = ar.iter().zip(br).map(|(x, y)| x * y).sum();
+    for (x, y) in ac.iter().zip(bc) {
         for l in 0..8 {
             acc[l] += x[l] * y[l];
         }

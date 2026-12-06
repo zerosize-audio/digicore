@@ -315,10 +315,12 @@ mod tests {
 
     /// Evaluates the if-chain of `ease_<name>` from the header text.
     fn eval_easing(name: &str, v: u16) -> u8 {
-        let start = EASING_H
+        // Line endings normalised, in case a checkout converted them.
+        let text = EASING_H.replace("\r\n", "\n");
+        let start = text
             .find(&format!("uint8_t ease_{name}(uint16_t v) {{"))
             .expect("function");
-        let body = &EASING_H[start..];
+        let body = &text[start..];
         let body = &body[..body.find("\n}\n").expect("end of function")];
         let v8 = i64::from(v / 8);
         let mut pending: Option<i64> = None;

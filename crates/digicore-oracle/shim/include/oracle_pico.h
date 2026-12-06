@@ -65,7 +65,9 @@ void multicore_launch_core1_with_stack(void (*entry)(void), uint32_t *stack_bott
 // sync, irq
 uint32_t save_and_disable_interrupts(void);
 void restore_interrupts(uint32_t status);
-void __wfi(void);
+// Clang on Apple silicon has a builtin __wfi; route the firmware's call to a stub instead.
+void oracle_wfi(void);
+#define __wfi oracle_wfi
 void irq_set_priority(uint num, uint8_t hardware_priority);
 void irq_set_enabled(uint num, bool enabled);
 void irq_set_exclusive_handler(uint num, irq_handler_t handler);

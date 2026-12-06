@@ -50,7 +50,7 @@ void multicore_launch_core1_with_stack(void (*)(void), uint32_t *, size_t) {}
 
 uint32_t save_and_disable_interrupts(void) { return 0; }
 void restore_interrupts(uint32_t) {}
-void __wfi(void) {}
+void oracle_wfi(void) {}
 void irq_set_priority(uint, uint8_t) {}
 void irq_set_enabled(uint, bool) {}
 void irq_set_exclusive_handler(uint, irq_handler_t) {}

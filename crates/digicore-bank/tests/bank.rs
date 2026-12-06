@@ -425,7 +425,7 @@ fn crop_and_rename() {
     assert_eq!(s.pcm, [140, 128]);
     assert_eq!(s.peak, 12);
     s.crop(5, 1);
-    assert!(s.pcm.is_empty());
+    assert_eq!(s.pcm.len(), 0);
     assert_eq!(s.peak, 0);
     s.set_name(&format!("ünïcode {}", "z".repeat(60)));
     assert_eq!(s.name.len(), 47);
@@ -447,7 +447,7 @@ fn try_push_respects_capacity() {
         bank.try_push(sample("big", 1, 1, vec![128; CAPACITY_BYTES + 1]))
             .is_err()
     );
-    assert!(bank.samples.is_empty());
+    assert_eq!(bank.samples.len(), 0);
 }
 
 #[test]

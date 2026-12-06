@@ -308,7 +308,7 @@ fn mute_when_stopped_and_free_run() {
     let mut opts = host(SyncMode::Host, Resync::OneBar, RandomMode::Locked);
     let mut m = machine();
     let (out, notes) = render(&mut m, 60_000, || 1024, 120.0, 0.0, false, opts);
-    assert!(notes.is_empty());
+    assert_eq!(notes.len(), 0, "notes while stopped: {notes:?}");
     assert!(
         out[1000..].iter().all(|s| *s == 0.0),
         "silent while stopped"

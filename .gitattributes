@@ -1,0 +1,2 @@
+# Vendored upstream sources keep their LF line endings on every system (tests parse them).
+third_party/** text eol=lf
