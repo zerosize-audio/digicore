@@ -223,7 +223,13 @@ jobs:
           "$pluginval" --strictness-level 10 --skip-gui-tests --validate-in-process --timeout-ms 300000 \
             --validate digicore.vst3
           if [ "$RUNNER_OS" = macOS ]; then
+            # The AU wrapper hands parameter changes to the plugin with the next audio block, and
+            # pluginval's state-restoration test saves state without rendering in between, so it
+            # compares against values the plugin never received and fails depending on its random
+            # seed. The same test runs on the VST3 above; every other test runs on the AU.
+            echo "Plugin state restoration" > "$RUNNER_TEMP/au-disabled-tests.txt"
             "$pluginval" --strictness-level 10 --skip-gui-tests --validate-in-process --timeout-ms 300000 \
+              --disabled-tests "$RUNNER_TEMP/au-disabled-tests.txt" \
               --validate "$HOME/Library/Audio/Plug-Ins/Components/digicore.component"
           fi
 
