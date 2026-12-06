@@ -1,0 +1,10 @@
+# Compile definitions of the shipped 16 MB firmware build: the six from the vendored
+# target_compile_definitions.cmake (checked by build.rs) and the two CMakeLists.txt adds.
+WS2812_ENABLED=1
+MIDI_IN_ENABLED=0
+MIDI_RESET_EVERY_BEAT=16
+MIDI_CLOCK_MULTIPLIER=2
+MIDI_NOTE_KEY=0
+PCB_V2_LAYOUT=0
+PICO_FLASH_SIZE_BYTES=16777216u
+PIKO_FIRMWARE_RESERVE=524288u
