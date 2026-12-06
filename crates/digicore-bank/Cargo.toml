@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 thiserror = "2"
+symphonia = { version = "0.6", default-features = false, features = ["wav", "aiff", "pcm", "flac", "mp3", "ogg", "vorbis", "id3v2"] }
 
 [lints]
 workspace = true

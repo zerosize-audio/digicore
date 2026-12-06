@@ -1,10 +1,22 @@
 //! Sample banks: the hardware-compatible bank blob, the `.dcbank` container, audio import and
 //! the procedurally generated factory bank. None of this runs on the audio thread.
 //!
-//! PLACEHOLDER: format constants and types are final; import and the factory generator are
-//! stand-ins to be replaced.
+//! The blob layout and the import conversion follow the hardware's own bank loader, so a bank
+//! written here can be flashed to a device and a bank read back from a device loads here.
+
+// Signal-processing code: counts become floats all the time and short maths names read best.
+#![allow(clippy::cast_precision_loss, clippy::many_single_char_names)]
 
 use std::path::Path;
+
+mod blob;
+mod dmath;
+mod factory;
+mod import;
+mod resample;
+
+pub use blob::crc32;
+pub use import::{import_bytes, sanitize_name};
 
 /// `"PIKO"` little-endian.
 pub const BANK_MAGIC: u32 = 0x4f4b_4950;
@@ -19,6 +31,10 @@ pub const CAPACITY_BYTES: usize = 16 * 1024 * 1024 - 512 * 1024 - HEADER_SIZE;
 /// `.dcbank` container magic.
 pub const DCBANK_MAGIC: [u8; 4] = *b"DCBK";
 pub const DCBANK_VERSION: u32 = 1;
+/// Size of the `.dcbank` container header that precedes the hardware blob.
+pub const DCBANK_HEADER_SIZE: usize = 16;
+/// Longest sample name the firmware keeps (the record holds a NUL-terminated 48-byte field).
+pub const MAX_NAME_LEN: usize = NAME_BYTES - 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BankError {
@@ -51,6 +67,44 @@ impl Sample {
     pub fn slices(&self) -> u32 {
         u32::from(self.beats) * 2
     }
+
+    /// Length in frames (bytes) at [`SAMPLE_RATE`].
+    #[must_use]
+    pub fn frames(&self) -> usize {
+        self.pcm.len()
+    }
+
+    /// Length in seconds.
+    #[must_use]
+    pub fn seconds(&self) -> f64 {
+        self.pcm.len() as f64 / f64::from(SAMPLE_RATE)
+    }
+
+    /// Keeps frames `start..end` (clamped to the sample, like the hardware loader's crop) and
+    /// recomputes the peak. Tempo and beat count are left alone.
+    pub fn crop(&mut self, start: usize, end: usize) {
+        let len = self.pcm.len();
+        let start = start.min(len);
+        let end = end.clamp(start, len);
+        self.pcm.truncate(end);
+        self.pcm.drain(..start);
+        self.peak = pcm_peak(&self.pcm);
+    }
+
+    /// Renames the sample, keeping what the firmware can store: printable ASCII, at most
+    /// [`MAX_NAME_LEN`] bytes (see [`sanitize_name`]).
+    pub fn set_name(&mut self, name: &str) {
+        self.name = sanitize_name(name);
+    }
+}
+
+/// `max |q|` of unsigned 8-bit PCM (128 = silence).
+#[must_use]
+pub fn pcm_peak(pcm: &[u8]) -> u8 {
+    pcm.iter()
+        .map(|&b| (i16::from(b) - 128).unsigned_abs())
+        .max()
+        .unwrap_or(0) as u8
 }
 
 /// An ordered set of up to [`MAX_SAMPLES`] samples.
@@ -65,6 +119,33 @@ impl Bank {
     #[must_use]
     pub fn audio_bytes(&self) -> usize {
         self.samples.iter().map(|s| s.pcm.len()).sum()
+    }
+
+    /// Audio bytes still free on a 16 MiB device.
+    #[must_use]
+    pub fn free_bytes(&self) -> usize {
+        CAPACITY_BYTES.saturating_sub(self.audio_bytes())
+    }
+
+    /// Appends a sample if it fits (sample count and audio capacity).
+    ///
+    /// # Errors
+    /// [`BankError::Capacity`] when the bank is full; the bank is unchanged.
+    pub fn try_push(&mut self, sample: Sample) -> Result<(), BankError> {
+        if self.samples.len() >= MAX_SAMPLES {
+            return Err(BankError::Capacity(format!(
+                "already {MAX_SAMPLES} samples"
+            )));
+        }
+        if sample.pcm.len() > self.free_bytes() {
+            return Err(BankError::Capacity(format!(
+                "{} bytes needed, {} free",
+                sample.pcm.len(),
+                self.free_bytes()
+            )));
+        }
+        self.samples.push(sample);
+        Ok(())
     }
 
     /// The hardware bank blob (header + audio), byte-compatible with the hardware loader.
@@ -115,12 +196,17 @@ impl Bank {
         Ok(blob)
     }
 
-    /// Parses a hardware bank blob.
+    /// Parses a hardware bank blob, accepting exactly what both the hardware loader's parser and
+    /// the firmware's bank scan accept. The blob carries no bank name, so `name` is empty.
+    ///
+    /// Sample names are read up to the first NUL or 0xff byte (at most 47 bytes), with
+    /// non-printable bytes replaced by `_` as the firmware does; an empty name becomes
+    /// `"Sample N"` (1-based).
     ///
     /// # Errors
-    /// A malformed blob.
-    pub fn from_blob(_blob: &[u8]) -> Result<Self, BankError> {
-        Err(BankError::Format("not implemented yet".into()))
+    /// A malformed blob, or one the firmware would refuse to play.
+    pub fn from_blob(blob: &[u8]) -> Result<Self, BankError> {
+        blob::parse_blob(blob)
     }
 
     /// `.dcbank`: `"DCBK"`, u32 version, u32 CRC-32 of the blob, u32 reserved, then the blob.
@@ -128,86 +214,75 @@ impl Bank {
     /// # Errors
     /// As [`Bank::to_blob`].
     pub fn to_dcbank(&self) -> Result<Vec<u8>, BankError> {
-        Err(BankError::Format("not implemented yet".into()))
+        Ok(blob::wrap_dcbank(&self.to_blob()?))
     }
 
     /// Reads a `.dcbank` file's bytes, or a plain hardware blob.
     ///
     /// # Errors
     /// A malformed file or a CRC mismatch.
-    pub fn from_dcbank(_bytes: &[u8]) -> Result<Self, BankError> {
-        Err(BankError::Format("not implemented yet".into()))
+    pub fn from_dcbank(bytes: &[u8]) -> Result<Self, BankError> {
+        blob::parse_dcbank(bytes)
+    }
+
+    /// Reads a `.dcbank` or a plain hardware blob from disk.
+    ///
+    /// # Errors
+    /// Unreadable or malformed file.
+    pub fn load(path: &Path) -> Result<Self, BankError> {
+        Self::from_dcbank(&std::fs::read(path)?)
+    }
+
+    /// Writes the bank to disk as a `.dcbank`.
+    ///
+    /// # Errors
+    /// As [`Bank::to_blob`], or a write error.
+    pub fn save_dcbank(&self, path: &Path) -> Result<(), BankError> {
+        std::fs::write(path, self.to_dcbank()?)?;
+        Ok(())
     }
 }
 
-/// Decodes an audio file (WAV, AIFF, FLAC, MP3, OGG) and converts it as the hardware loader does.
+/// Decodes an audio file (WAV, AIFF, FLAC, MP3, OGG/Vorbis) and converts it as the hardware
+/// loader does (see [`import_frames`]). The sample is named after the file stem; tempo and beat
+/// hints come from the file name (see [`name_hints`]).
 ///
 /// # Errors
 /// Unreadable or undecodable file.
-pub fn import_file(_path: &Path) -> Result<Sample, BankError> {
-    Err(BankError::Decode("not implemented yet".into()))
+pub fn import_file(path: &Path) -> Result<Sample, BankError> {
+    import::import_file(path)
 }
 
 /// Converts decoded audio: interleaved `channels`-channel f32 at `rate` Hz.
+///
+/// Mixes to mono, resamples to 24 kHz (windowed sinc), normalises the peak to −1 dBFS and
+/// quantises to 8 bits. Tempo and beats come from [`name_hints`] on `name`, else
+/// [`estimate_loop`]. The name is stored through [`sanitize_name`].
 #[must_use]
 pub fn import_frames(name: &str, interleaved: &[f32], channels: usize, rate: u32) -> Sample {
-    let channels = channels.max(1);
-    let frames = interleaved.len() / channels;
-    let out_len = ((frames as f64 / f64::from(rate)) * f64::from(SAMPLE_RATE))
-        .floor()
-        .max(1.0) as usize;
-    let mut pcm = Vec::with_capacity(out_len);
-    for i in 0..out_len {
-        let src = (i as f64 * f64::from(rate) / f64::from(SAMPLE_RATE)) as usize;
-        let mut m = 0.0;
-        for c in 0..channels {
-            m += interleaved.get(src * channels + c).copied().unwrap_or(0.0);
-        }
-        let q = ((m / channels as f32) * 127.0).round().clamp(-128.0, 127.0) as i32;
-        pcm.push((q + 128) as u8);
-    }
-    let (bpm, beats) = estimate_loop(pcm.len());
-    Sample {
-        name: name.to_string(),
-        source_bpm: bpm,
-        beats,
-        peak: 127,
-        pcm,
-    }
+    import::import_frames_hinted(name, name, interleaved, channels, rate)
 }
 
-/// `(bpm, beats)` hints from a file name (`bpm172`, `beats8`).
+/// `(bpm, beats)` hints from a file name (`bpm172`, `BPM_92.5`, `beats-8`), case-insensitive.
+/// A fractional tempo is rounded; zero counts as no hint.
 #[must_use]
-pub fn name_hints(_name: &str) -> (Option<u16>, Option<u16>) {
-    (None, None)
+pub fn name_hints(name: &str) -> (Option<u16>, Option<u16>) {
+    import::name_hints(name)
 }
 
 /// Loop length guess from the frame count at 24 kHz: `(bpm, beats)`.
+///
+/// Tries 4, 8, 16, 32, 48, 64, 72 and 96 beats and keeps the one whose tempo falls inside
+/// 100–200 BPM, then the one closest to a whole BPM, then the most beats.
 #[must_use]
-pub fn estimate_loop(_frames: usize) -> (u16, u16) {
-    (120, 8)
+pub fn estimate_loop(frames: usize) -> (u16, u16) {
+    import::estimate_loop(frames)
 }
 
 /// The factory bank: original procedurally synthesised breaks, reproducible from `seed`.
+///
+/// The same seed gives a byte-identical bank on every platform.
 #[must_use]
-pub fn factory_bank(_seed: u64) -> Bank {
-    let mut pcm = vec![128u8; 24_000 * 2];
-    for (i, v) in pcm.iter_mut().enumerate() {
-        if i % 12_000 < 600 {
-            let t = (i % 12_000) as f32 / 24_000.0;
-            *v = (128.0
-                + 100.0 * (1.0 - t * 40.0).max(0.0) * (t * 2.0 * std::f32::consts::PI * 60.0).sin())
-                as u8;
-        }
-    }
-    Bank {
-        name: "FACTORY".into(),
-        samples: vec![Sample {
-            name: "placeholder-120".into(),
-            source_bpm: 120,
-            beats: 4,
-            peak: 100,
-            pcm,
-        }],
-    }
+pub fn factory_bank(seed: u64) -> Bank {
+    factory::factory_bank(seed)
 }
