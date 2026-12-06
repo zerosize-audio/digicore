@@ -6,6 +6,7 @@ use std::sync::Arc;
 use digicore_machine::Machine;
 use nih_plug::prelude::*;
 
+pub mod cc;
 pub mod params;
 pub mod shared;
 pub mod ui;
