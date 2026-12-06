@@ -177,14 +177,14 @@ fn display(ui: &mut Ui, gui: &mut Gui, o: Vec2) {
     let (x, w) = (40.0, 330.0);
     let top = 408.0;
     section(ui.painter(), at(o, x, top, w, 30.0), "DISPLAY");
-    let (scale, updates) = {
+    let scale = {
         let s = gui
             .ctx
             .params
             .state
             .read()
             .unwrap_or_else(PoisonError::into_inner);
-        (s.ui_scale, s.check_updates)
+        s.ui_scale
     };
     let r = row(ui, o, x, top + 40.0, w, "UI SCALE", 220.0);
     let labels: Vec<String> = UI_SCALES.iter().map(ToString::to_string).collect();
@@ -192,21 +192,6 @@ fn display(ui: &mut Ui, gui: &mut Gui, o: Vec2) {
     let current = UI_SCALES.iter().position(|&s| s == scale).unwrap_or(1);
     if let Some(i) = segmented(ui, r, "ui-scale", &labels, current) {
         gui.set_scale(ui.ctx(), UI_SCALES[i]);
-    }
-    let r = row(ui, o, x, top + 84.0, w, "UPDATES", 220.0);
-    if let Some(i) = segmented(
-        ui,
-        r,
-        "updates",
-        &["OFF", "DAILY CHECK"],
-        usize::from(updates),
-    ) {
-        gui.ctx
-            .params
-            .state
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .check_updates = i == 1;
     }
 }
 

@@ -182,8 +182,6 @@ pub struct PersistedState {
     pub trigger_note: Option<u8>,
     /// Editor zoom in percent (75-200).
     pub ui_scale: u16,
-    /// Daily release check.
-    pub check_updates: bool,
 }
 
 /// Current [`PersistedState::state_version`].
@@ -198,7 +196,6 @@ impl Default for PersistedState {
             cc_map: DEFAULT_CC_MAP,
             trigger_note: None,
             ui_scale: 100,
-            check_updates: true,
         }
     }
 }
