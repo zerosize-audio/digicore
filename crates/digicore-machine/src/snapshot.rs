@@ -12,6 +12,7 @@ pub enum ClockView {
 }
 
 /// The firmware's visible state at one moment.
+#[allow(clippy::struct_excessive_bools)] // one per indicator
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UiSnapshot {
     /// Brightness of the eight pad LEDs, 0..=255 (software-PWM duty averaged over the last frame).
