@@ -32,6 +32,9 @@ version = "0.1.0"
 [[package]]
 name = "digicore-fw"
 version = "0.1.0"
+dependencies = [
+ "digicore-oracle",
+]
 
 [[package]]
 name = "digicore-machine"
