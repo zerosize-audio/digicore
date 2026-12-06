@@ -1,0 +1,543 @@
+//! The machine around the firmware: block-size independence, host sync, pads from MIDI, the
+//! preview player, commands and the snapshot.
+
+#![allow(clippy::cast_precision_loss, clippy::field_reassign_with_default)]
+
+use digicore_machine::{
+    Combo, Command, Inputs, Machine, MidiOut, RandomMode, Resync, SyncMode, SyncOptions, Transport,
+    UiSnapshot, WhenStopped,
+};
+
+const SR: f32 = 44_100.0;
+
+/// A decaying hit on each eighth-note slice, different per slice.
+fn synth(bpm: u16, beats: u16, seed: u32) -> Vec<u8> {
+    let frames = (24_000.0 * 60.0 / f64::from(bpm) * f64::from(beats)) as usize;
+    let eighth = frames / (usize::from(beats) * 2);
+    let mut x = seed.wrapping_mul(2_654_435_761) | 1;
+    (0..frames)
+        .map(|i| {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let slice = i / eighth;
+            let pos = (i % eighth) as f64 / eighth as f64;
+            let saw = ((i * (3 + slice)) % 61) as f64 / 30.5 - 1.0;
+            let noise = f64::from(x >> 24) / 127.5 - 1.0;
+            let v = (1.0 - pos) * (0.7 * saw + 0.3 * noise);
+            (128.0 + v * 120.0).round() as u8
+        })
+        .collect()
+}
+
+/// A hardware bank blob with the given `(bpm, beats, pcm)` samples.
+fn bank(samples: &[(u16, u16, Vec<u8>)]) -> Vec<u8> {
+    const HEADER: usize = 12_288;
+    let audio: usize = samples.iter().map(|s| s.2.len()).sum();
+    let mut blob = vec![0u8; HEADER + audio];
+    let mut put = |at: usize, v: u32| blob[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    put(0, 0x4f4b_4950);
+    put(4, 2);
+    put(8, HEADER as u32);
+    put(12, 24_000);
+    put(16, samples.len() as u32);
+    put(20, audio as u32);
+    put(24, (16 * 1024 * 1024 - 512 * 1024 - HEADER) as u32);
+    let mut offset = 0;
+    for (i, (bpm, beats, pcm)) in samples.iter().enumerate() {
+        let r = 32 + i * 64;
+        blob[r..r + 4].copy_from_slice(&(offset as u32).to_le_bytes());
+        blob[r + 4..r + 8].copy_from_slice(&(pcm.len() as u32).to_le_bytes());
+        blob[r + 8..r + 10].copy_from_slice(&bpm.to_le_bytes());
+        blob[r + 10..r + 12].copy_from_slice(&beats.to_le_bytes());
+        blob[r + 12] = 120;
+        let name = format!("sample {i}");
+        blob[r + 14..r + 14 + name.len()].copy_from_slice(name.as_bytes());
+        blob[HEADER + offset..HEADER + offset + pcm.len()].copy_from_slice(pcm);
+        offset += pcm.len();
+    }
+    blob
+}
+
+/// One 4/4 bar per sample (8 slices) at 165 BPM, and a 2-beat loop.
+fn test_bank() -> Vec<u8> {
+    bank(&[(165, 4, synth(165, 4, 1)), (120, 2, synth(120, 2, 2))])
+}
+
+fn machine() -> Machine {
+    let mut m = Machine::new(SR);
+    m.set_bank(&test_bank()).expect("valid bank");
+    m
+}
+
+fn host(mode: SyncMode, resync: Resync, random: RandomMode) -> SyncOptions {
+    SyncOptions {
+        mode,
+        resync,
+        when_stopped: WhenStopped::Mute,
+        random,
+        seed: 1234,
+    }
+}
+
+/// Renders `len` samples in blocks of `blocks()` with the transport playing at `bpm` from
+/// `start_ppq` (when `playing`). Returns the audio and the note-ons as (sample, note).
+fn render(
+    m: &mut Machine,
+    len: usize,
+    mut blocks: impl FnMut() -> usize,
+    bpm: f64,
+    start_ppq: f64,
+    playing: bool,
+    opts: SyncOptions,
+) -> (Vec<f32>, Vec<(usize, u8)>) {
+    let mut out = vec![0.0f32; len];
+    let mut notes = Vec::new();
+    let mut pos = 0;
+    while pos < len {
+        let n = blocks().clamp(1, len - pos);
+        let ppq = start_ppq + pos as f64 / f64::from(SR) * bpm / 60.0;
+        let t = Transport {
+            playing,
+            bpm,
+            ppq_pos: ppq,
+            bar_start_ppq: (ppq / 4.0).floor() * 4.0,
+            time_sig_num: 4,
+            time_sig_den: 4,
+        };
+        m.set_transport(&t, opts);
+        m.process_with_midi(&mut out[pos..pos + n], &mut |e: MidiOut| {
+            if e.status == 0x90 && e.data2 > 0 {
+                notes.push((pos + e.offset as usize, e.data1));
+            }
+        });
+        pos += n;
+    }
+    (out, notes)
+}
+
+const NOTES: [u8; 8] = [36, 38, 40, 41, 43, 45, 47, 48];
+
+fn slice_of(note: u8) -> usize {
+    NOTES
+        .iter()
+        .position(|&n| n == note)
+        .expect("a firmware note")
+}
+
+#[test]
+fn output_does_not_depend_on_block_size() {
+    for opts in [
+        host(SyncMode::Internal, Resync::OneBar, RandomMode::Free),
+        host(SyncMode::Host, Resync::OneBar, RandomMode::Locked),
+    ] {
+        let mut inputs = Inputs::default();
+        inputs.knob_b = 0.85; // BREAK: random jumps, retriggers, reverses
+        let mut reference = None;
+        for sizes in [vec![4096usize], vec![1], vec![64, 1000, 3, 511, 17]] {
+            let mut m = machine();
+            m.set_inputs(inputs);
+            let mut it = sizes.iter().copied().cycle();
+            let got = render(
+                &mut m,
+                200_000,
+                || it.next().unwrap(),
+                128.0,
+                0.0,
+                true,
+                opts,
+            );
+            assert!(got.1.len() >= 18, "beats were played: {:?}", got.1);
+            match &reference {
+                None => reference = Some(got),
+                Some(r) => {
+                    assert!(r.1 == got.1, "note-ons differ with block sizes {sizes:?}");
+                    let first =
+                        r.0.iter()
+                            .zip(&got.0)
+                            .position(|(a, b)| a.to_bits() != b.to_bits());
+                    assert_eq!(first, None, "audio differs with block sizes {sizes:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Note-ons at bar lines: each bar must start on slice 0, on time.
+fn check_bar_lock(bpm: f64) {
+    let opts = host(SyncMode::Host, Resync::OneBar, RandomMode::Locked);
+    let mut m = machine();
+    let mut sizes = [512usize, 300, 2048, 64].into_iter().cycle();
+    let bar_samples = f64::from(SR) * 60.0 / bpm * 4.0;
+    // Two bars, then a pad hold mid-bar knocks the slice order off, then more bars.
+    let (_, mut notes) = render(
+        &mut m,
+        (bar_samples * 2.5) as usize,
+        || sizes.next().unwrap(),
+        bpm,
+        0.0,
+        true,
+        opts,
+    );
+    let mut inputs = Inputs::default();
+    inputs.pads = 1 << 1;
+    m.set_inputs(inputs);
+    let held = (bar_samples / 8.0 * 1.3) as usize;
+    let start = (bar_samples * 2.5) as usize;
+    let (_, n2) = render(
+        &mut m,
+        held,
+        || 128,
+        bpm,
+        start as f64 / f64::from(SR) * bpm / 60.0,
+        true,
+        opts,
+    );
+    notes.extend(n2.into_iter().map(|(p, n)| (p + start, n)));
+    m.set_inputs(Inputs::default());
+    let start = start + held;
+    let rest = (bar_samples * 6.0) as usize - start;
+    let (_, n3) = render(
+        &mut m,
+        rest,
+        || 256,
+        bpm,
+        start as f64 / f64::from(SR) * bpm / 60.0,
+        true,
+        opts,
+    );
+    notes.extend(n3.into_iter().map(|(p, n)| (p + start, n)));
+
+    let eighth = bar_samples / 8.0;
+    let mut bars_checked = 0;
+    for bar in 0..6 {
+        let at = bar as f64 * bar_samples;
+        let onset = notes
+            .iter()
+            .find(|(p, _)| (*p as f64 - at).abs() < eighth / 2.0)
+            .unwrap_or_else(|| panic!("{bpm} BPM: no note near bar {bar} (sample {at})"));
+        assert!(
+            (onset.0 as f64 - at).abs() <= 2.0,
+            "{bpm} BPM: bar {bar} onset at {} instead of {at}",
+            onset.0
+        );
+        assert_eq!(
+            slice_of(onset.1),
+            0,
+            "{bpm} BPM: bar {bar} starts on slice 0"
+        );
+        bars_checked += 1;
+    }
+    assert_eq!(bars_checked, 6);
+    // Every eighth note was played, on time.
+    let in_range: Vec<_> = notes
+        .iter()
+        .filter(|(p, _)| (*p as f64) < 6.0 * bar_samples - eighth / 2.0)
+        .collect();
+    assert_eq!(in_range.len(), 48, "{bpm} BPM: one note per eighth");
+    for (k, (p, _)) in in_range.iter().enumerate() {
+        let want = k as f64 * eighth;
+        assert!(
+            (*p as f64 - want).abs() <= 2.0,
+            "{bpm} BPM: eighth {k} at {p}, want {want}"
+        );
+    }
+    // The pad hold did knock the order off within its bar.
+    let bar2: Vec<usize> = notes
+        .iter()
+        .filter(|(p, _)| {
+            (*p as f64) >= 2.0 * bar_samples && (*p as f64) < 3.0 * bar_samples - eighth / 2.0
+        })
+        .map(|&(_, n)| slice_of(n))
+        .collect();
+    assert_ne!(
+        bar2,
+        (0..8).collect::<Vec<_>>(),
+        "{bpm} BPM: the pad changed bar 3"
+    );
+}
+
+#[test]
+fn host_sync_locks_bars_at_120_bpm() {
+    check_bar_lock(120.0);
+}
+
+#[test]
+fn host_sync_locks_bars_at_174_bpm() {
+    check_bar_lock(174.0);
+}
+
+#[test]
+fn start_only_does_not_pull_back() {
+    let opts = host(SyncMode::Host, Resync::StartOnly, RandomMode::Locked);
+    let mut m = machine();
+    let bpm = 120.0;
+    let bar = (f64::from(SR) * 2.0) as usize;
+    render(&mut m, bar / 2 + bar / 16, || 512, bpm, 0.0, true, opts);
+    let mut inputs = Inputs::default();
+    inputs.pads = 1 << 1;
+    m.set_inputs(inputs);
+    let start = bar / 2 + bar / 16;
+    render(
+        &mut m,
+        bar / 8,
+        || 512,
+        bpm,
+        start as f64 / f64::from(SR) * 2.0,
+        true,
+        opts,
+    );
+    m.set_inputs(Inputs::default());
+    let start = start + bar / 8;
+    let (_, notes) = render(
+        &mut m,
+        2 * bar - start,
+        || 512,
+        bpm,
+        start as f64 / f64::from(SR) * 2.0,
+        true,
+        opts,
+    );
+    let at_bar = notes
+        .iter()
+        .find(|(p, _)| (start + p).abs_diff(bar) < 100)
+        .expect("a note at bar 2");
+    assert_ne!(slice_of(at_bar.1), 0, "without resync the drift stays");
+}
+
+#[test]
+fn mute_when_stopped_and_free_run() {
+    let mut opts = host(SyncMode::Host, Resync::OneBar, RandomMode::Locked);
+    let mut m = machine();
+    let (out, notes) = render(&mut m, 60_000, || 1024, 120.0, 0.0, false, opts);
+    assert!(notes.is_empty());
+    assert!(
+        out[1000..].iter().all(|s| *s == 0.0),
+        "silent while stopped"
+    );
+    let mut snap = UiSnapshot::default();
+    m.snapshot(&mut snap);
+    assert!(snap.muted && !snap.host_playing);
+
+    let (out, notes) = render(&mut m, 60_000, || 1024, 120.0, 0.0, true, opts);
+    assert!(notes.len() >= 4);
+    assert!(out.iter().any(|s| *s != 0.0));
+    m.snapshot(&mut snap);
+    assert!(!snap.muted && snap.host_playing);
+
+    opts.when_stopped = WhenStopped::FreeRun;
+    let (out, notes) = render(&mut m, 60_000, || 1024, 120.0, 4.0, false, opts);
+    assert!(notes.len() >= 4, "free-running while stopped");
+    assert!(out.iter().any(|s| *s != 0.0));
+}
+
+#[test]
+fn locked_random_repeats_from_the_same_position() {
+    let opts = host(SyncMode::Host, Resync::OneBar, RandomMode::Locked);
+    let mut inputs = Inputs::default();
+    inputs.knob_b = 0.9;
+    let mut m = machine();
+    m.set_inputs(inputs);
+    let len = (f64::from(SR) * 2.0 * 3.0) as usize;
+    // Let the knob settle (stopped), play from bar 3, stop, play something else, then play
+    // from bar 3 again.
+    render(&mut m, 30_000, || 512, 120.0, 0.0, false, opts);
+    let first = render(&mut m, len, || 512, 120.0, 8.0, true, opts);
+    render(&mut m, 30_000, || 512, 120.0, 0.0, false, opts);
+    render(&mut m, 50_000, || 700, 120.0, 30.0, true, opts);
+    render(&mut m, 30_000, || 512, 120.0, 0.0, false, opts);
+    let second = render(&mut m, len, || 333, 120.0, 8.0, true, opts);
+    assert!(first.1.len() > 20);
+    assert_eq!(first.1, second.1, "the same slices at the same times");
+    let differs = first
+        .0
+        .iter()
+        .zip(&second.0)
+        .position(|(a, b)| a.to_bits() != b.to_bits());
+    assert_eq!(differs, None, "the same audio");
+    // A fresh machine (other history) renders the same too.
+    let mut other = machine();
+    other.set_inputs(inputs);
+    render(&mut other, 12_345, || 512, 120.0, 0.0, true, opts);
+    let third = render(&mut other, len, || 4096, 120.0, 8.0, true, opts);
+    assert_eq!(first.1, third.1);
+
+    // Free random does not repeat.
+    let free = host(SyncMode::Host, Resync::OneBar, RandomMode::Free);
+    let a = render(&mut m, len, || 512, 120.0, 8.0, true, free);
+    render(&mut m, 30_000, || 512, 120.0, 0.0, false, free);
+    let b = render(&mut m, len, || 512, 120.0, 8.0, true, free);
+    assert_ne!(a.1, b.1);
+}
+
+#[test]
+fn midi_notes_hold_pads() {
+    let mut m = machine();
+    let opts = host(SyncMode::Internal, Resync::OneBar, RandomMode::Free);
+    let mut snap = UiSnapshot::default();
+    m.note(40, 100);
+    render(&mut m, 4_000, || 512, 120.0, 0.0, false, opts);
+    m.snapshot(&mut snap);
+    assert_eq!(snap.pads, 0b100);
+    m.note(48, 90);
+    m.note(40, 0);
+    render(&mut m, 4_000, || 512, 120.0, 0.0, false, opts);
+    m.snapshot(&mut snap);
+    assert_eq!(snap.pads, 0b1000_0000);
+    m.note(48, 0);
+    m.set_pad_notes([60, 61, 62, 63, 64, 65, 66, 67]);
+    m.note(36, 100);
+    m.note(61, 100);
+    render(&mut m, 4_000, || 512, 120.0, 0.0, false, opts);
+    m.snapshot(&mut snap);
+    assert_eq!(snap.pads, 0b10);
+}
+
+#[test]
+fn preview_plays_the_raw_sample() {
+    let blob = test_bank();
+    let mut m = Machine::new(SR);
+    m.set_bank(&blob).unwrap();
+    // Silence the firmware so only the preview sounds.
+    let opts = host(SyncMode::Host, Resync::OneBar, RandomMode::Locked);
+    m.set_transport(&Transport::default(), opts);
+    let mut levels = vec![0u8; 1000];
+    m.process_levels(&mut levels);
+    assert!(levels.iter().all(|&l| l == 128));
+    assert!(m.command(Command::Preview(Some(1))).is_none());
+    assert!(m.previewing());
+    let frames = m.firmware().bank().raw_len(1);
+    let ticks = (u64::from(frames) * 484_375 / 4 / 24_000) as usize;
+    let mut levels = vec![0u8; ticks + 100];
+    m.process_levels(&mut levels);
+    for (k, &l) in levels[..ticks - 10].iter().enumerate() {
+        let frame = ((k as u64 * ((24_000u64 << 32) * 4 / 484_375)) >> 32) as u32;
+        assert_eq!(l, m.firmware().bank().raw_val(1, frame), "tick {k}");
+    }
+    assert!(!m.previewing(), "stops at the end");
+    assert!(levels[ticks + 10..].iter().all(|&l| l == 128));
+    let mut snap = UiSnapshot::default();
+    m.command(Command::Preview(Some(0)));
+    m.snapshot(&mut snap);
+    assert!(snap.previewing);
+    m.command(Command::Preview(None));
+    m.snapshot(&mut snap);
+    assert!(!snap.previewing);
+}
+
+#[test]
+fn combos_and_commands() {
+    let mut m = machine();
+    let opts = host(SyncMode::Internal, Resync::OneBar, RandomMode::Free);
+    let mut snap = UiSnapshot::default();
+    let run = |m: &mut Machine| render(m, 30_000, || 512, 120.0, 0.0, false, opts);
+    run(&mut m);
+    m.snapshot(&mut snap);
+    assert!(!snap.muted && !snap.lock_clock);
+    m.command(Command::Combo(Combo::StartStop));
+    m.command(Command::Combo(Combo::LockClock));
+    run(&mut m);
+    m.snapshot(&mut snap);
+    assert!(snap.muted && snap.lock_clock);
+    m.command(Command::Combo(Combo::StartStop));
+    run(&mut m);
+    m.snapshot(&mut snap);
+    assert!(!snap.muted);
+
+    m.command(Command::SelectSample(1));
+    run(&mut m);
+    m.snapshot(&mut snap);
+    assert_eq!(snap.sample, 1);
+    assert_eq!(snap.sample_name(), "sample 1");
+    assert_eq!(
+        (snap.sample_count, snap.slices, snap.sample_bpm),
+        (2, 4, 120)
+    );
+
+    m.command(Command::SetBreak(3000));
+    m.snapshot(&mut snap);
+    assert_eq!(snap.break_amount, 3000);
+    assert!(snap.prob_jump > 0);
+    m.command(Command::Combo(Combo::ResetFx));
+    run(&mut m);
+    m.snapshot(&mut snap);
+    assert_eq!((snap.prob_jump, snap.prob_retrig), (0, 0), "reset fx");
+
+    // A settings page with tempo 140 and a four-step sequence.
+    let mut page = [0u8; 256];
+    page[2..4].copy_from_slice(&140u16.to_be_bytes());
+    page[98] = 4;
+    page[100..104].copy_from_slice(&[1, 2, 3, 4]);
+    page[252..].copy_from_slice(&[4, 3, 2, 1]);
+    let serial = snap.settings_serial;
+    let garbage = m.command(Command::SetSettings(Box::new(page)));
+    assert!(matches!(
+        garbage,
+        Some(digicore_machine::Garbage::Settings(_))
+    ));
+    run(&mut m);
+    m.snapshot(&mut snap);
+    assert_eq!(snap.internal_bpm, 140);
+    assert_eq!(snap.seq_len, 4);
+    assert_eq!(&snap.seq_mem[..4], &[1, 2, 3, 4]);
+    assert_eq!(snap.settings, page);
+    assert_ne!(snap.settings_serial, serial);
+    assert_eq!(m.settings(), page);
+
+    m.command(Command::ClearSequencer);
+    m.snapshot(&mut snap);
+    assert_eq!(snap.seq_len, 0);
+
+    let old = m.command(Command::SetBank(
+        bank(&[(100, 1, synth(100, 1, 5))]).into_boxed_slice(),
+    ));
+    assert!(matches!(old, Some(digicore_machine::Garbage::Bank(b)) if b.len() > 12_288));
+    run(&mut m);
+    m.snapshot(&mut snap);
+    assert_eq!((snap.sample_count, snap.sample), (1, 0));
+}
+
+#[test]
+fn snapshot_follows_the_panel() {
+    let mut m = machine();
+    let opts = host(SyncMode::Host, Resync::OneBar, RandomMode::Locked);
+    let mut inputs = Inputs::default();
+    inputs.selector = 8;
+    inputs.knob_b = 0.5;
+    m.set_inputs(inputs);
+    render(&mut m, 80_000, || 512, 120.0, 0.0, true, opts);
+    let mut snap = UiSnapshot::default();
+    m.snapshot(&mut snap);
+    assert_eq!(snap.selector, 7);
+    assert!(snap.knob_b.abs_diff(2048) < 4);
+    assert_eq!(snap.clock, digicore_machine::ClockView::Host);
+    assert_eq!(snap.bpm_x100, 12_000);
+    assert!(snap.output_peak > 0.0);
+    assert_eq!((snap.bar, snap.beat), (1, 4));
+    assert!(snap.leds.iter().any(|&l| l > 0));
+    assert_eq!(snap.sample_name(), "sample 0");
+}
+
+#[test]
+fn bad_banks_are_refused() {
+    let mut m = machine();
+    assert!(m.set_bank(&[0u8; 100]).is_err());
+    let mut blob = test_bank();
+    blob[16] = 3; // three samples declared, two records
+    assert!(m.set_bank(&blob).is_err());
+    let mut snap = UiSnapshot::default();
+    m.snapshot(&mut snap);
+    assert_eq!(snap.sample_count, 2, "the old bank stays");
+}
+
+#[test]
+fn reset_keeps_bank_and_settings() {
+    let mut m = machine();
+    let mut page = [0u8; 256];
+    page[2..4].copy_from_slice(&150u16.to_be_bytes());
+    page[252..].copy_from_slice(&[4, 3, 2, 1]);
+    m.set_settings(&page);
+    m.reset();
+    let mut snap = UiSnapshot::default();
+    m.snapshot(&mut snap);
+    assert_eq!(snap.sample_count, 2);
+    assert_eq!(snap.internal_bpm, 150, "loaded at boot");
+}

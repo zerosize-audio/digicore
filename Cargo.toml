@@ -1,7 +1,13 @@
 [workspace]
 resolver = "3"
 # Core crates (MIT OR Apache-2.0). The plugin in crates/plugin is its own workspace.
-members = ["crates/digicore-fw", "crates/digicore-dac", "crates/digicore-bank", "crates/digicore-machine"]
+members = [
+    "crates/digicore-fw",
+    "crates/digicore-dac",
+    "crates/digicore-bank",
+    "crates/digicore-machine",
+    "crates/digicore-oracle",
+]
 exclude = ["crates/plugin"]
 
 [workspace.package]
