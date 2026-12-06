@@ -330,6 +330,18 @@ fn fuzz_long() {
 }
 
 #[test]
+#[ignore = "long: 1000 fuzz runs, 200 million ticks (CI runs it in release)"]
+fn fuzz_thousand() {
+    let bank = test_bank();
+    let mut total = 0;
+    for seed in 1_000..2_000 {
+        let p = fuzz(seed, 200_000, &bank, None);
+        total += p.tick;
+    }
+    eprintln!("fuzz: 1000 runs, {total} ticks compared");
+}
+
+#[test]
 fn loads_saved_settings_at_boot() {
     let bank = test_bank();
     // A page as the firmware writes it: volume 3500 (fold), bpm 140, sample 1, gate 900,
