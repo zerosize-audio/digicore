@@ -589,3 +589,166 @@ fn transport_jumps_do_not_click() {
     }
     assert!(worst_at_wrap < 0.02, "step at a loop wrap: {worst_at_wrap}");
 }
+
+/// Renders with a host whose tempo follows `bpm_at(ppq)`, integrating the song position the
+/// way a host does. Returns each note-on as (song position in eighths, note).
+fn render_tempo_map(
+    m: &mut Machine,
+    rate: f32,
+    quarters: f64,
+    block: usize,
+    bpm_at: impl Fn(f64) -> f64,
+    loop_len: Option<f64>,
+) -> Vec<(f64, u8)> {
+    let opts = host(SyncMode::Host, Resync::OneBar, RandomMode::Locked);
+    let mut out = vec![0.0f32; block];
+    let mut notes = Vec::new();
+    let (mut ppq, mut played) = (0.0f64, 0.0f64);
+    while played < quarters {
+        if let Some(len) = loop_len
+            && ppq >= len
+        {
+            ppq -= len;
+        }
+        let bpm = bpm_at(played);
+        let t = Transport {
+            playing: true,
+            bpm,
+            ppq_pos: ppq,
+            bar_start_ppq: (ppq / 4.0).floor() * 4.0,
+            time_sig_num: 4,
+            time_sig_den: 4,
+        };
+        m.set_transport(&t, opts);
+        let (start, start_played) = (ppq, played);
+        let end = quarters;
+        m.process_with_midi(&mut out, &mut |e: MidiOut| {
+            let into = f64::from(e.offset) / f64::from(rate) * bpm / 60.0;
+            // The last block runs past the end: keep only notes that started before it.
+            if e.status == 0x90 && e.data2 > 0 && start_played + into < end - 0.25 {
+                notes.push(((start + into) * 2.0, e.data1));
+            }
+        });
+        let step = block as f64 / f64::from(rate) * bpm / 60.0;
+        ppq += step;
+        played += step;
+    }
+    notes
+}
+
+/// Every note lands on an eighth of the song (within `tol` eighths) and plays slice `e % 8`.
+fn assert_on_grid(notes: &[(f64, u8)], tol: f64, what: &str) {
+    for &(e, note) in notes {
+        let k = e.round();
+        assert!((e - k).abs() <= tol, "{what}: note at eighth {e:.4}");
+        let slice = (k as i64).rem_euclid(8) as usize;
+        assert_eq!(
+            slice_of(note),
+            slice,
+            "{what}: eighth {k} plays slice {slice}"
+        );
+    }
+}
+
+#[test]
+fn tempo_ramp_keeps_lock() {
+    // 90 to 180 BPM over 8 bars, as a host's tempo automation would report it per block.
+    let mut m = machine();
+    let notes = render_tempo_map(
+        &mut m,
+        SR,
+        32.0,
+        512,
+        |q| 90.0 + 90.0 * (q / 32.0).min(1.0),
+        None,
+    );
+    assert_eq!(notes.len(), 64, "one note per eighth");
+    // Within a block the tempo is held, so allow the ramp's drift over one 512-sample block.
+    assert_on_grid(&notes, 0.01, "tempo ramp");
+}
+
+#[test]
+fn loop_wrap_resyncs_at_once() {
+    // A two-bar loop region played four times: each wrap starts over at slice 0, on time.
+    let mut m = machine();
+    let notes = render_tempo_map(&mut m, SR, 32.0, 256, |_| 128.0, Some(8.0));
+    assert_eq!(notes.len(), 64, "one note per eighth across the wraps");
+    // MIDI events are stamped with the host sample being produced when the tick fires, and the
+    // resampler carries samples across blocks: up to a sample and a half either way.
+    let sample = 128.0 / 30.0 / f64::from(SR);
+    assert_on_grid(&notes, 1.5 * sample, "loop wrap");
+}
+
+#[test]
+fn instances_do_not_share_state() {
+    let opts = host(SyncMode::Host, Resync::OneBar, RandomMode::Free);
+    let len = 40_000;
+    let solo = |knob_b: f32| {
+        let mut m = machine();
+        let mut i = Inputs::default();
+        i.knob_b = knob_b;
+        m.set_inputs(i);
+        render(&mut m, len, || 512, 120.0, 0.0, true, opts).0
+    };
+    let (want_a, want_b) = (solo(0.2), solo(0.9));
+    // The same two, rendered block by block in turn.
+    let (mut a, mut b) = (machine(), machine());
+    let mut ia = Inputs::default();
+    ia.knob_b = 0.2;
+    a.set_inputs(ia);
+    let mut ib = Inputs::default();
+    ib.knob_b = 0.9;
+    b.set_inputs(ib);
+    let (mut got_a, mut got_b) = (vec![0.0f32; len], vec![0.0f32; len]);
+    let mut pos = 0;
+    while pos < len {
+        let n = 512.min(len - pos);
+        for (m, out) in [(&mut a, &mut got_a), (&mut b, &mut got_b)] {
+            let ppq = pos as f64 / f64::from(SR) * 2.0;
+            let t = Transport {
+                playing: true,
+                bpm: 120.0,
+                ppq_pos: ppq,
+                bar_start_ppq: (ppq / 4.0).floor() * 4.0,
+                time_sig_num: 4,
+                time_sig_den: 4,
+            };
+            m.set_transport(&t, opts);
+            m.process(&mut out[pos..pos + n]);
+        }
+        pos += n;
+    }
+    assert!(
+        got_a == want_a && got_b == want_b,
+        "interleaved instances render as alone"
+    );
+    assert_ne!(want_a, want_b);
+}
+
+#[test]
+fn every_supported_sample_rate_plays_in_time() {
+    for rate in [
+        44_100.0f32,
+        48_000.0,
+        88_200.0,
+        96_000.0,
+        176_400.0,
+        192_000.0,
+    ] {
+        let mut m = Machine::new(rate);
+        m.set_bank(&test_bank()).expect("valid bank");
+        let latency = m.latency_samples();
+        assert!((16..=96).contains(&latency), "{rate} Hz: latency {latency}");
+        let notes = render_tempo_map(&mut m, rate, 16.0, 1024, |_| 140.0, None);
+        assert_eq!(notes.len(), 32, "{rate} Hz: one note per eighth");
+        assert_on_grid(&notes, 1e-3, &format!("{rate} Hz"));
+        // And it makes sound.
+        let mut out = vec![0.0f32; rate as usize / 2];
+        m.process(&mut out);
+        let peak = out.iter().fold(0.0f32, |p, s| p.max(s.abs()));
+        assert!(
+            peak > 0.01 && out.iter().all(|s| s.is_finite()),
+            "{rate} Hz: peak {peak}"
+        );
+    }
+}

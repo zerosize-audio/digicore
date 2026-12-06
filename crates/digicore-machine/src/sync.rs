@@ -142,8 +142,9 @@ pub(crate) struct HostSync {
     anchor_tick: u64,
     anchor_ppq: f64,
     bpm: f64,
-    /// The last eighth whose beat was delivered.
+    /// The last eighth whose beat was delivered, and the tick it was delivered on.
     last_eighth: i64,
+    last_beat_tick: Option<u64>,
     eighths_per_bar: i64,
     /// Eighth (mod `eighths_per_bar`) on which bars start.
     bar_phase: i64,
@@ -151,6 +152,10 @@ pub(crate) struct HostSync {
     /// Length of one time-signature beat, in quarters.
     beat_quarters: f64,
 }
+
+/// A relocation this soon after an eighth's onset still plays that eighth's beat (late), unless
+/// it was already delivered: a loop wrap that lands just past the downbeat must not drop it.
+const LATE_BEAT_S: f64 = 0.05;
 
 /// Furthest the host may drift from the extrapolated position before it counts as a jump.
 const JUMP_PPQ: f64 = 1.0 / 64.0;
@@ -236,7 +241,7 @@ impl HostSync {
             let jumped = !self.running || (predicted - t.ppq_pos).abs() > JUMP_PPQ;
             if started || jumped {
                 self.anchor(tick, t.ppq_pos, bpm);
-                actions.relocate = Some(self.relocate_here(t.ppq_pos));
+                actions.relocate = Some(self.relocate_here(tick, t.ppq_pos));
                 if self.muted {
                     actions.unmute = true;
                     self.muted = false;
@@ -265,7 +270,7 @@ impl HostSync {
                     }
                     if !self.running || entering {
                         self.anchor(tick, t.ppq_pos, bpm);
-                        actions.relocate = Some(self.relocate_here(t.ppq_pos));
+                        actions.relocate = Some(self.relocate_here(tick, t.ppq_pos));
                     } else if (bpm - self.bpm).abs() > 1e-9 {
                         let predicted = self.ppq_at(tick);
                         self.anchor(tick, predicted, bpm);
@@ -284,11 +289,18 @@ impl HostSync {
         self.bpm = bpm;
     }
 
-    fn relocate_here(&mut self, ppq: f64) -> Relocate {
+    fn relocate_here(&mut self, tick: u64, ppq: f64) -> Relocate {
         let eighths = ppq * 2.0;
         let eighth = eighths.floor() as i64;
         let frac = eighths - eighth as f64;
-        let beat_now = frac < self.eighths_per_tick();
+        let frac_ticks = frac / self.eighths_per_tick();
+        // A beat was delivered as recently as this eighth's onset: the same onset, reached
+        // from the other side of a loop wrap.
+        let delivered = self
+            .last_beat_tick
+            .is_some_and(|t| (tick.saturating_sub(t)) as f64 <= frac_ticks + 2.0);
+        let beat_now = frac < self.eighths_per_tick()
+            || (frac_ticks <= LATE_BEAT_S * CARRIER_HZ && !delivered);
         self.last_eighth = if beat_now { eighth - 1 } else { eighth };
         Relocate {
             eighth,
@@ -306,6 +318,7 @@ impl HostSync {
         if e > self.last_eighth {
             // Never more than one per tick: a backlog (after a huge tempo) drains over ticks.
             self.last_eighth += 1;
+            self.last_beat_tick = Some(tick);
             Some(self.last_eighth)
         } else {
             if e < self.last_eighth - 1 {
