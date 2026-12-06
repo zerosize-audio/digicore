@@ -1,70 +1,43 @@
 //! digicore plugin: CLAP, VST3, an Audio Unit (v2) on macOS, and a standalone.
-//!
-//! The formats, bundles, IDs and editor window are in place; the sound engine (`digicore-machine`)
-//! still renders silence.
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use digicore_machine::Machine;
 use nih_plug::prelude::*;
-use nih_plug_egui::egui::{self, Align2};
-use nih_plug_egui::{EguiState, create_egui_editor};
 
+pub mod params;
+pub mod shared;
 pub mod ui;
-use ui::theme::{self, ACCENT, INK, INK_SEC, VOID};
+
+use params::DigicoreParams;
+use shared::{AudioEnds, Shared};
 
 /// Logical editor size, in points.
 pub const EDITOR_SIZE: (u32, u32) = (1200, 800);
-
-/// Largest block the plugin pre-allocates for; longer host blocks are processed in chunks.
-const MAX_CHUNK: usize = 4096;
 
 /// Credit line for the upstream firmware (MIT), shown in the editor and the About page.
 pub const CREDIT: &str =
     "DSP and behaviour based on Pikocore firmware by Zack Scholl / Infinite Digits (MIT)";
 
-#[derive(Params)]
-pub struct DigicoreParams {
-    #[persist = "editor-state"]
-    editor_state: Arc<EguiState>,
-
-    /// Output gain after the DAC stage, −60 to +12 dB.
-    #[id = "output"]
-    pub output: FloatParam,
-}
-
-impl Default for DigicoreParams {
-    fn default() -> Self {
-        Self {
-            editor_state: EguiState::from_size(EDITOR_SIZE.0, EDITOR_SIZE.1),
-            output: FloatParam::new(
-                "Output",
-                util::db_to_gain(0.0),
-                FloatRange::Skewed {
-                    min: util::db_to_gain(-60.0),
-                    max: util::db_to_gain(12.0),
-                    factor: FloatRange::gain_skew_factor(-60.0, 12.0),
-                },
-            )
-            .with_smoother(SmoothingStyle::Logarithmic(20.0))
-            .with_unit(" dB")
-            .with_value_to_string(formatters::v2s_f32_gain_to_db(1))
-            .with_string_to_value(formatters::s2v_f32_gain_to_db()),
-        }
-    }
-}
+/// Largest block the plugin pre-allocates for; longer host blocks are processed in chunks.
+const MAX_CHUNK: usize = 4096;
 
 pub struct Digicore {
     params: Arc<DigicoreParams>,
+    shared: Arc<Shared>,
+    audio: AudioEnds,
     machine: Machine,
     mono: Vec<f32>,
 }
 
 impl Default for Digicore {
     fn default() -> Self {
+        let (shared, audio) = Shared::new();
         Self {
             params: Arc::new(DigicoreParams::default()),
+            shared: Arc::new(shared),
+            audio,
             machine: Machine::default(),
             mono: Vec::new(),
         }
@@ -85,7 +58,7 @@ impl Plugin for Digicore {
         ..AudioIOLayout::const_default()
     }];
 
-    const MIDI_INPUT: MidiConfig = MidiConfig::Basic;
+    const MIDI_INPUT: MidiConfig = MidiConfig::MidiCCs;
     const MIDI_OUTPUT: MidiConfig = MidiConfig::Basic;
     const SAMPLE_ACCURATE_AUTOMATION: bool = true;
 
@@ -97,41 +70,10 @@ impl Plugin for Digicore {
     }
 
     fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
-        create_egui_editor(
-            self.params.editor_state.clone(),
-            (),
-            |ctx, ()| theme::install_fonts(ctx),
-            |ctx, _setter, ()| {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE.fill(VOID))
-                    .show(ctx, |ui| {
-                        let r = ui.max_rect();
-                        let p = ui.painter();
-                        p.text(
-                            r.center() - egui::vec2(0.0, 40.0),
-                            Align2::CENTER_CENTER,
-                            "DIGICORE",
-                            theme::font_mono(72.0),
-                            INK,
-                        );
-                        p.circle_filled(r.center() + egui::vec2(0.0, 20.0), 5.0, ACCENT);
-                        p.text(
-                            r.center() + egui::vec2(0.0, 60.0),
-                            Align2::CENTER_CENTER,
-                            "ENGINE NOT YET CONNECTED",
-                            theme::font_mono(14.0),
-                            INK_SEC,
-                        );
-                        p.text(
-                            r.center_bottom() - egui::vec2(0.0, 24.0),
-                            Align2::CENTER_CENTER,
-                            CREDIT,
-                            theme::font_ui(12.0),
-                            INK_SEC,
-                        );
-                    });
-            },
-        )
+        ui::create(ui::EditorContext {
+            params: self.params.clone(),
+            shared: self.shared.clone(),
+        })
     }
 
     fn initialize(
@@ -151,8 +93,8 @@ impl Plugin for Digicore {
         _aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
-        // Pads and MIDI arrive in M3; drain the queue so hosts see the events consumed.
         while context.next_event().is_some() {}
+        while self.audio.commands.pop().is_ok() {}
 
         let len = buffer.samples();
         let channels = buffer.as_slice();

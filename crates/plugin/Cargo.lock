@@ -760,17 +760,39 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
+name = "digicore-bank"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "digicore-dac"
+version = "0.1.0"
+
+[[package]]
+name = "digicore-fw"
+version = "0.1.0"
+
+[[package]]
 name = "digicore-machine"
 version = "0.0.1"
+dependencies = [
+ "digicore-dac",
+ "digicore-fw",
+]
 
 [[package]]
 name = "digicore-plugin"
 version = "0.0.1"
 dependencies = [
  "clap-wrapper",
+ "digicore-bank",
  "digicore-machine",
  "nih_plug",
  "nih_plug_egui",
+ "rtrb 0.3.6",
+ "serde",
 ]
 
 [[package]]
@@ -1506,7 +1528,7 @@ dependencies = [
  "objc",
  "parking_lot",
  "raw-window-handle 0.5.2",
- "rtrb",
+ "rtrb 0.2.3",
  "serde",
  "serde_json",
  "vst3-sys",
@@ -2143,6 +2165,12 @@ checksum = "99e704dd104faf2326a320140f70f0b736d607c1caa1b1748a6c568a79819109"
 dependencies = [
  "cache-padded",
 ]
+
+[[package]]
+name = "rtrb"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "342e1478a6e1c839e7405033eabfdc954d4d5dabd39f34e83420a43a95acfb04"
 
 [[package]]
 name = "rustc-demangle"

@@ -1,0 +1,11 @@
+[package]
+name = "digicore-fw"
+version = "0.1.0"
+description = "digicore firmware: a bit-exact Rust port of the Pikocore firmware's audio and control logic"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

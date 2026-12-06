@@ -23,6 +23,9 @@ path = "src/main.rs"
 
 [dependencies]
 digicore-machine = { path = "../digicore-machine" }
+digicore-bank = { path = "../digicore-bank" }
+serde = { version = "1", features = ["derive"] }
+rtrb = "0.3"
 # nih-plug is pinned to a commit; the same rev is in Cargo.lock.
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683", default-features = false, features = ["vst3", "standalone", "assert_process_allocs"] }
 nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683" }

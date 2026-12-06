@@ -1,0 +1,11 @@
+[package]
+name = "digicore-dac"
+version = "0.1.0"
+description = "digicore DAC: the RP2040 PWM output, the analog stage after it, and the resampler to the host rate"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
