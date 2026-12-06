@@ -47,6 +47,7 @@ egui's own bundled fonts are not included in the build.
 | [baseview](https://github.com/RustAudio/baseview) | MIT OR Apache-2.0 | Patched copy in `crates/plugin/vendor/baseview` |
 | [egui-baseview](https://github.com/BillyDM/egui-baseview) | MIT | Patched copy in `crates/plugin/vendor/egui-baseview` |
 | [egui](https://github.com/emilk/egui) | MIT OR Apache-2.0 | Immediate-mode GUI |
+| [Symphonia](https://github.com/pdeljanov/Symphonia) | MPL-2.0 | Audio file decoding for sample import, used unmodified; source at the link |
 
 Every other Rust dependency and its licence is listed in the two `Cargo.lock` files; `cargo about`
 or `cargo license` produce the full list.
