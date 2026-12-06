@@ -347,18 +347,28 @@ fn locked_random_repeats_from_the_same_position() {
     let second = render(&mut m, len, || 333, 120.0, 8.0, true, opts);
     assert!(first.1.len() > 20);
     assert_eq!(first.1, second.1, "the same slices at the same times");
-    let differs = first
-        .0
+    // The declicker smooths the jump from whatever played before over its first milliseconds;
+    // from then on the audio is bit-identical.
+    let settle = (SR * 0.1) as usize;
+    let differs = first.0[settle..]
         .iter()
-        .zip(&second.0)
+        .zip(&second.0[settle..])
         .position(|(a, b)| a.to_bits() != b.to_bits());
-    assert_eq!(differs, None, "the same audio");
+    assert_eq!(differs, None, "the same audio after the declick settles");
     // A fresh machine (other history) renders the same too.
     let mut other = machine();
     other.set_inputs(inputs);
     render(&mut other, 12_345, || 512, 120.0, 0.0, true, opts);
     let third = render(&mut other, len, || 4096, 120.0, 8.0, true, opts);
     assert_eq!(first.1, third.1);
+    let differs = first.0[settle..]
+        .iter()
+        .zip(&third.0[settle..])
+        .position(|(a, b)| a.to_bits() != b.to_bits());
+    assert_eq!(
+        differs, None,
+        "a machine with another history renders the same audio"
+    );
 
     // Free random does not repeat.
     let free = host(SyncMode::Host, Resync::OneBar, RandomMode::Free);
@@ -540,4 +550,42 @@ fn reset_keeps_bank_and_settings() {
     m.snapshot(&mut snap);
     assert_eq!(snap.sample_count, 2);
     assert_eq!(snap.internal_bpm, 150, "loaded at boot");
+}
+
+#[test]
+fn transport_jumps_do_not_click() {
+    // Loop a two-bar region: every wrap relocates and hard-resets the playback.
+    let opts = host(SyncMode::Host, Resync::OneBar, RandomMode::Locked);
+    let mut m = machine();
+    let mut inputs = Inputs::default();
+    inputs.filter_vol = 1.0;
+    m.set_inputs(inputs);
+    let block = 256;
+    let mut out = vec![0.0f32; block];
+    let mut ppq = 0.0f64;
+    let mut prev = 0.0f32;
+    let mut worst_at_wrap = 0.0f32;
+    for _ in 0..(SR as usize * 8 / block) {
+        let wrapped = ppq >= 8.0;
+        if wrapped {
+            ppq -= 8.0;
+        }
+        let t = Transport {
+            playing: true,
+            bpm: 120.0,
+            ppq_pos: ppq,
+            ..Transport::default()
+        };
+        m.set_transport(&t, opts);
+        m.process(&mut out);
+        if wrapped {
+            for &s in &out[..8] {
+                worst_at_wrap = worst_at_wrap.max((s - prev).abs());
+                prev = s;
+            }
+        }
+        prev = out[block - 1];
+        ppq += block as f64 / f64::from(SR) * 2.0;
+    }
+    assert!(worst_at_wrap < 0.02, "step at a loop wrap: {worst_at_wrap}");
 }

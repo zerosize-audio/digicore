@@ -196,6 +196,9 @@ struct Preview {
     pos_q32: u64,
 }
 
+/// Time constant of the declicker, in seconds.
+const DECLICK_S: f32 = 0.002;
+
 /// One emulated unit. Every plugin instance owns its own.
 #[derive(Debug)]
 pub struct Machine {
@@ -219,6 +222,12 @@ pub struct Machine {
     led_frames: u32,
     trigger_note: Option<u8>,
     trigger: bool,
+    /// Declicker: a hard cut (relocation, mute, clock source change) is armed here and its step
+    /// turned into an offset that decays over a couple of milliseconds.
+    declick_armed: bool,
+    declick: f32,
+    declick_coef: f32,
+    last_out: f32,
 }
 
 impl Default for Machine {
@@ -257,6 +266,10 @@ impl Machine {
             led_frames: 0,
             trigger_note: None,
             trigger: false,
+            declick_armed: false,
+            declick: 0.0,
+            declick_coef: (-1.0 / (DECLICK_S * host_rate)).exp(),
+            last_out: 0.0,
         };
         machine.power_on();
         machine
@@ -302,6 +315,9 @@ impl Machine {
         self.combos = [None; 4];
         self.preview = None;
         self.midi_pads = 0;
+        self.declick_armed = false;
+        self.declick = 0.0;
+        self.last_out = 0.0;
         self.power_on();
     }
 
@@ -417,6 +433,9 @@ impl Machine {
     pub fn set_transport(&mut self, transport: &Transport, options: SyncOptions) {
         self.options = options;
         let a = self.sync.update(self.tick, transport, &options);
+        if a.relocate.is_some() || a.mute || a.unmute || a.host_clock.is_some() {
+            self.declick_armed = true;
+        }
         if let Some(host) = a.host_clock {
             self.fw.set_host_clock(host);
         }
@@ -450,6 +469,9 @@ impl Machine {
 
     /// Applies an editor command. Returns a buffer to drop elsewhere, if one was let go of.
     pub fn command(&mut self, cmd: Command) -> Option<Garbage> {
+        if matches!(cmd, Command::SetBank(_) | Command::Preview(_)) {
+            self.declick_armed = true;
+        }
         match cmd {
             Command::SetBank(blob) => return Some(Garbage::Bank(self.swap_bank(blob))),
             Command::SetSettings(page) => {
@@ -582,6 +604,9 @@ impl Machine {
             *slot = s;
             i = 1;
         }
+        // A cut armed before this block lands after the sample carried over from the last one.
+        let cut_at = self.declick_armed.then_some(i);
+        self.declick_armed = false;
         while i < out.len() {
             let level = self.step();
             if !self.io.midi.is_empty() {
@@ -616,8 +641,32 @@ impl Machine {
                 }
             }
         }
+        self.declick(out, cut_at);
         for s in out.iter() {
             self.peak = self.peak.max(s.abs());
+        }
+    }
+
+    /// Smooths a hard cut at `cut_at`: the step from the previous output sample becomes an
+    /// offset that decays to zero. Otherwise only lets a running offset finish decaying.
+    fn declick(&mut self, out: &mut [f32], cut_at: Option<usize>) {
+        if out.is_empty() {
+            return;
+        }
+        if cut_at.is_none() && self.declick == 0.0 {
+            self.last_out = out[out.len() - 1];
+            return;
+        }
+        for (i, s) in out.iter_mut().enumerate() {
+            if cut_at == Some(i) {
+                self.declick = self.last_out - *s;
+            }
+            *s += self.declick;
+            self.declick *= self.declick_coef;
+            if self.declick.abs() < 1e-6 {
+                self.declick = 0.0;
+            }
+            self.last_out = *s;
         }
     }
 
