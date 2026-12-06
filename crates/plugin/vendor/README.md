@@ -31,3 +31,5 @@ Search for "Patched for digicore" to find them.
   in the window's own context, then restores the previous one.
 - `nih_plug_egui/src/lib.rs`: `EguiState::set_requested_size` is public, so the editor can ask the host
   for a new window size when the UI scale changes.
+- `nih_plug_egui/Cargo.toml`: depends on `egui-baseview` without default features, so egui's bundled
+  fonts (Ubuntu-Light, Hack, emoji fonts) stay out of the binary. The editor ships Geist only.

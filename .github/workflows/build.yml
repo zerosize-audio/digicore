@@ -79,6 +79,18 @@ jobs:
           cargo clippy --workspace --all-targets -- -D warnings
           (cd crates/plugin && cargo clippy --no-deps --workspace --all-targets -- -D warnings)
 
+  licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: crates/plugin/Cargo.toml
+          command: check licenses
+
   build:
     needs: version
     strategy:
@@ -191,7 +203,6 @@ jobs:
           The build is not notarized. If macOS refuses to load it, run:
             xattr -dr com.apple.quarantine "<path to the bundle>"
           EOF
-              ditto -c -k --keepParent "$stage" "dist/$name.zip"
               ;;
             Windows)
               cp "$bundled/digicore-standalone.exe" "$stage/digicore standalone.exe"
@@ -203,7 +214,6 @@ jobs:
             CLAP: C:\Program Files\Common Files\CLAP\
           "digicore standalone.exe" runs without a DAW.
           EOF
-              (cd stage && 7z a -tzip "../dist/$name.zip" "$name" > /dev/null)
               ;;
             Linux)
               cp "$bundled/digicore-standalone" "$stage/digicore-standalone"
@@ -215,8 +225,18 @@ jobs:
             CLAP: ~/.clap/
           ./digicore-standalone runs without a DAW (JACK or ALSA).
           EOF
-              (cd stage && zip -r -y -q "../dist/$name.zip" "$name")
               ;;
+          esac
+          cat >> "$stage/INSTALL.txt" <<EOF
+
+          digicore is free software under the GPL-3.0 (LICENSE-GPL-3.0). Source code for this build:
+            ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}
+          Third-party notices: THIRD_PARTY_NOTICES.md and OFL-Geist.txt.
+          EOF
+          case "$LABEL" in
+            macOS) ditto -c -k --keepParent "$stage" "dist/$name.zip" ;;
+            Windows) (cd stage && 7z a -tzip "../dist/$name.zip" "$name" > /dev/null) ;;
+            Linux) (cd stage && zip -r -y -q "../dist/$name.zip" "$name") ;;
           esac
           ls -l dist
 
@@ -227,7 +247,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [version, lint, build]
+    needs: [version, lint, licenses, build]
     if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:

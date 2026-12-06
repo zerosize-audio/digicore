@@ -35,6 +35,7 @@ SOFTWARE.
 
 The editor's fonts, by Vercel, under the SIL Open Font License 1.1. The full text is in
 [`crates/plugin/assets/fonts/OFL-Geist.txt`](crates/plugin/assets/fonts/OFL-Geist.txt) and ships with every release.
+egui's own bundled fonts are not included in the build.
 
 ## Libraries
 
