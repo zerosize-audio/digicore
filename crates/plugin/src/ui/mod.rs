@@ -26,7 +26,7 @@ use nih_plug_egui::create_egui_editor;
 use nih_plug_egui::egui::{self, Align2, Key, Stroke, pos2};
 
 use crate::params::{CcTarget, DigicoreParams, PADS};
-use crate::shared::Shared;
+use crate::shared::{CC_WRITE_BACK, NO_OVERRIDE, Shared};
 use theme::{ACCENT, ELEVATED, HAIRLINE, HAIRLINE_HI, INK, INK_SEC, VOID, font_mono};
 use worker::{Job, Worker};
 
@@ -217,6 +217,7 @@ fn update(ctx: &egui::Context, setter: &ParamSetter, gui: &mut Gui) {
         ctx.set_zoom_factor(scale);
     }
     apply_learned(gui);
+    follow_cc(gui, setter);
     keyboard(ctx, gui);
 
     let mut mouse = 0;
@@ -244,6 +245,39 @@ fn update(ctx: &egui::Context, setter: &ParamSetter, gui: &mut Gui) {
     }
     shared.editor_frame.fetch_add(1, Ordering::Relaxed);
     ctx.request_repaint_after(Duration::from_millis(16));
+}
+
+/// Writes live MIDI CC overrides to their host parameters, so the panel shows what is playing and
+/// the host can record the moves as automation. Once a parameter holds the CC's value the audio
+/// thread drops the override (the parameter moved), so each move is written once.
+fn follow_cc(gui: &Gui, setter: &ParamSetter) {
+    let (shared, p) = (&gui.ctx.shared, &gui.ctx.params);
+    for (slot, target) in shared.cc_overrides.iter().zip(CC_WRITE_BACK) {
+        let bits = slot.load(Ordering::Relaxed);
+        if bits == NO_OVERRIDE {
+            continue;
+        }
+        let v = f32::from_bits(bits);
+        match target {
+            CcTarget::Selector => write_back(setter, &p.selector, v),
+            CcTarget::KnobA => write_back(setter, &p.knob_a, v),
+            CcTarget::KnobB => write_back(setter, &p.knob_b, v),
+            CcTarget::FilterVol => write_back(setter, &p.filter_vol, v),
+            CcTarget::Output => write_back(setter, &p.output, v),
+            CcTarget::Pad(_) => {}
+        }
+    }
+}
+
+/// Sets `param` to the normalised `v` as one gesture, unless it already holds that value once
+/// snapped to its steps (a stepped parameter would otherwise be written every frame).
+fn write_back<P: Param>(setter: &ParamSetter, param: &P, v: f32) {
+    let target = param.preview_normalized(param.preview_plain(v));
+    if (target - param.unmodulated_normalized_value()).abs() > 1e-6 {
+        setter.begin_set_parameter(param);
+        setter.set_parameter_normalized(param, target);
+        setter.end_set_parameter(param);
+    }
 }
 
 /// Applies a finished MIDI learn to the saved CC map.

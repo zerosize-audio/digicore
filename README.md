@@ -61,7 +61,7 @@ Every panel control is a host parameter you can automate. They also answer to MI
 | Pads 1–8 | 24–31 (value 64 and up = pressed) |
 | Output | 7 |
 
-A CC takes over its control until the parameter moves again (automation or the mouse), so whichever touched it last wins.
+A CC takes over its control until the parameter moves again (automation or the mouse), so whichever touched it last wins. While the plugin window is open, CC moves of the selector, knobs and output are written to their parameters, so the panel follows your controller and the host can record them as automation. Pads played by CC act like notes and are not written.
 
 ![The SETUP page](docs/media/setup.png)
 

@@ -392,6 +392,16 @@ impl Plugin for Digicore {
             start += n;
         }
 
+        // CC overrides for the editor to write back. Every target here takes a normalised value
+        // (the knobs' 0..1 range is their normalised range too).
+        for (slot, target) in self.shared.cc_overrides.iter().zip(shared::CC_WRITE_BACK) {
+            let bits = self
+                .cc
+                .active(target)
+                .map_or(shared::NO_OVERRIDE, f32::to_bits);
+            slot.store(bits, Ordering::Relaxed);
+        }
+
         self.publish();
         ProcessStatus::Normal
     }

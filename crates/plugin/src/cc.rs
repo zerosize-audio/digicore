@@ -1,9 +1,10 @@
 //! MIDI CC control of the panel, on the audio thread.
 //!
 //! A mapped CC overrides its host parameter until the parameter itself moves again (automation,
-//! the editor or a host control surface), so whichever touched the control last wins. Overrides are
-//! audio-thread state: they are not written back to the host parameter, which would need the
-//! editor's gesture API.
+//! the editor or a host control surface), so whichever touched the control last wins. The audio
+//! thread publishes the knob and selector overrides ([`Shared::cc_overrides`]); while the editor is
+//! open it writes them to the host parameters, so the panel follows the controller and the host
+//! can record it. Pad overrides stay on the audio thread, like notes.
 
 use std::sync::atomic::Ordering;
 
@@ -102,6 +103,12 @@ impl CcControl {
         }
     }
 
+    /// The CC value overriding a target, if any. Call after [`Self::resolve`] for this block.
+    #[must_use]
+    pub fn active(&self, target: CcTarget) -> Option<f32> {
+        self.slots[target.index()].value
+    }
+
     /// Pads held through CC, bit per pad, given the pad parameters' values.
     pub fn pads(&mut self, pad_params: [bool; PADS]) -> u8 {
         let mut bits = 0u8;
@@ -112,15 +119,6 @@ impl CcControl {
             }
         }
         bits
-    }
-
-    /// Selector position 1..=8 from a normalised CC or the parameter's plain value.
-    #[must_use]
-    pub fn selector_from_normalised(v: f32) -> u8 {
-        // Eight equal zones over the CC range.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let zone = (v.clamp(0.0, 1.0) * 8.0).floor() as u8;
-        zone.min(7) + 1
     }
 }
 
@@ -185,10 +183,15 @@ mod tests {
     }
 
     #[test]
-    fn selector_zones() {
-        assert_eq!(CcControl::selector_from_normalised(0.0), 1);
-        assert_eq!(CcControl::selector_from_normalised(0.124), 1);
-        assert_eq!(CcControl::selector_from_normalised(0.126), 2);
-        assert_eq!(CcControl::selector_from_normalised(1.0), 8);
+    fn active_reports_live_override_only() {
+        let (shared, _ends) = Shared::new();
+        let mut cc = CcControl::default();
+        assert_eq!(cc.active(CcTarget::KnobB), None);
+        cc.on_cc(&shared, 22, 0.4, &params());
+        cc.resolve(CcTarget::KnobB, 0.0);
+        assert_eq!(cc.active(CcTarget::KnobB), Some(0.4));
+        // The parameter moves (the editor wrote the CC back, or automation): override gone.
+        cc.resolve(CcTarget::KnobB, 0.4);
+        assert_eq!(cc.active(CcTarget::KnobB), None);
     }
 }

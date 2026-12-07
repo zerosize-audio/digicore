@@ -12,9 +12,24 @@ use std::sync::{Mutex, RwLock};
 use digicore_bank::Bank;
 use digicore_machine::UiSnapshot;
 
+use crate::params::CcTarget;
+
 pub use digicore_machine::{Combo, Command, Garbage};
 
 const RING: usize = 16;
+
+/// CC targets the editor writes back to their host parameters. Pads are left out: they act like
+/// notes, and a frame-rate gesture would lag or miss short hits.
+pub const CC_WRITE_BACK: [CcTarget; 5] = [
+    CcTarget::Selector,
+    CcTarget::KnobA,
+    CcTarget::KnobB,
+    CcTarget::FilterVol,
+    CcTarget::Output,
+];
+
+/// [`Shared::cc_overrides`] value for "no override" (a NaN pattern no CC produces).
+pub const NO_OVERRIDE: u32 = u32::MAX;
 
 pub struct Shared {
     /// Latest firmware state for the editor.
@@ -37,6 +52,9 @@ pub struct Shared {
     /// MIDI learn result from the audio thread: `0x1_0000 | target << 8 | cc`, 0 = none. The
     /// editor applies it to the saved CC map and clears it.
     pub learned: AtomicU32,
+    /// Live CC overrides of [`CC_WRITE_BACK`], as the normalised value's `f32` bits, or
+    /// [`NO_OVERRIDE`]. Written by the audio thread, applied to the host parameters by the editor.
+    pub cc_overrides: [AtomicU32; CC_WRITE_BACK.len()],
     commands: Mutex<rtrb::Producer<Command>>,
     garbage: Mutex<rtrb::Consumer<Garbage>>,
 }
@@ -63,6 +81,7 @@ impl Shared {
                 last_error: Mutex::new(None),
                 learn_target: AtomicU8::new(255),
                 learned: AtomicU32::new(0),
+                cc_overrides: std::array::from_fn(|_| AtomicU32::new(NO_OVERRIDE)),
                 commands: Mutex::new(cmd_tx),
                 garbage: Mutex::new(gb_rx),
             },
