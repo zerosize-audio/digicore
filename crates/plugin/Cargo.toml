@@ -11,7 +11,7 @@ publish = false
 # backends that should stay out of the core crates' dependency resolution. Build it from this folder.
 [workspace]
 members = [".", "xtask"]
-exclude = ["vendor/baseview", "vendor/egui-baseview", "vendor/nih_plug", "vendor/nih_plug_egui"]
+exclude = ["vendor/baseview", "vendor/clap-wrapper", "vendor/egui-baseview", "vendor/nih_plug", "vendor/nih_plug_egui"]
 resolver = "3"
 
 [lib]
@@ -49,8 +49,7 @@ semicolon_in_expressions_from_non_local_macros = "allow"
 pedantic = { level = "warn", priority = -1 }
 module_name_repetitions = "allow"
 
-# Patched copies of baseview / egui-baseview / nih_plug_egui: the macOS OpenGL context fix and a
-# public `set_requested_size`. See vendor/README.md.
+# Patched copies of baseview, egui-baseview, nih-plug and clap-wrapper. See vendor/README.md.
 [patch."https://github.com/RustAudio/baseview.git"]
 baseview = { path = "vendor/baseview" }
 
@@ -60,3 +59,6 @@ egui-baseview = { path = "vendor/egui-baseview" }
 [patch."https://github.com/robbert-vdh/nih-plug"]
 nih_plug = { path = "vendor/nih_plug" }
 nih_plug_egui = { path = "vendor/nih_plug_egui" }
+
+[patch.crates-io]
+clap-wrapper = { path = "vendor/clap-wrapper" }

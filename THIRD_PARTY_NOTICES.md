@@ -43,7 +43,7 @@ egui's own bundled fonts are not included in the build.
 | --- | --- | --- |
 | [nih-plug](https://github.com/robbert-vdh/nih-plug) | ISC | Plugin framework and `nih_plug_egui` (patched copies in `crates/plugin/vendor/nih_plug` and `crates/plugin/vendor/nih_plug_egui`) |
 | [vst3-sys](https://github.com/RustAudio/vst3-sys) | GPL-3.0 | VST3 bindings, used through nih-plug; the reason the plugin crate is GPL-3.0 |
-| [clap-wrapper](https://crates.io/crates/clap-wrapper) | MIT | Audio Unit (v2) export on macOS |
+| [clap-wrapper](https://crates.io/crates/clap-wrapper) | MIT OR Apache-2.0 | Audio Unit (v2) export on macOS; patched copy in `crates/plugin/vendor/clap-wrapper`. It bundles [free-audio/clap-wrapper](https://github.com/free-audio/clap-wrapper) (MIT), Apple's [AudioUnitSDK](https://github.com/apple/AudioUnitSDK) (Apache-2.0), [CLAP](https://github.com/free-audio/clap) (MIT), [ghc::filesystem](https://github.com/gulrak/filesystem) (MIT), [{fmt}](https://github.com/fmtlib/fmt) (MIT) and a PreSonus extension header (public domain); their licence files are kept in the copy |
 | [baseview](https://github.com/RustAudio/baseview) | MIT OR Apache-2.0 | Patched copy in `crates/plugin/vendor/baseview` |
 | [egui-baseview](https://github.com/BillyDM/egui-baseview) | MIT | Patched copy in `crates/plugin/vendor/egui-baseview` |
 | [egui](https://github.com/emilk/egui) | MIT OR Apache-2.0 | Immediate-mode GUI |

@@ -3038,8 +3038,30 @@ impl<P: ClapPlugin> Wrapper<P> {
         check_null_ptr!((), plugin, (*plugin).plugin_data);
         let wrapper = &*((*plugin).plugin_data as *const Self);
 
+        // digicore patch: apply only parameter values here. Hosts may flush from the main thread
+        // while the audio thread is processing (the AU wrapper does before saving state), and the
+        // full event handling borrows the audio thread's note queue, which would panic then.
+        // Parameter values are atomics and safe to set from any thread.
         if !in_.is_null() {
-            wrapper.handle_in_events(&*in_, 0, 0);
+            let in_ = &*in_;
+            let sample_rate = wrapper.current_buffer_config.load().map(|c| c.sample_rate);
+            let num_events = clap_call! { in_=>size(in_) };
+            for event_idx in 0..num_events {
+                let event = clap_call! { in_=>get(in_, event_idx) };
+                if event.is_null() {
+                    continue;
+                }
+                if (*event).space_id == CLAP_CORE_EVENT_SPACE_ID
+                    && (*event).type_ == CLAP_EVENT_PARAM_VALUE
+                {
+                    let event = &*(event as *const clap_event_param_value);
+                    wrapper.update_plain_value_by_hash(
+                        event.param_id,
+                        ClapParamUpdate::PlainValueSet(event.value),
+                        sample_rate,
+                    );
+                }
+            }
         }
 
         if !out.is_null() {
