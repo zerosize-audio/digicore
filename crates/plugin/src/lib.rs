@@ -113,20 +113,27 @@ impl Digicore {
         }
     }
 
-    /// The panel as the firmware sees it: host parameters, overridden by MIDI CC.
-    fn inputs(&mut self, editor_pads: u8) -> Inputs {
+    /// Reads the CC targets' parameter values, which a CC's override is measured against.
+    fn read_cc_params(&mut self) {
         let p = &self.params;
-        let pad_params: [bool; PADS] = std::array::from_fn(|i| p.pads[i].pressed.value());
         let mut current = [0.0f32; TARGETS];
         current[CcTarget::Selector.index()] = p.selector.modulated_normalized_value();
         current[CcTarget::KnobA.index()] = p.knob_a.value();
         current[CcTarget::KnobB.index()] = p.knob_b.value();
         current[CcTarget::FilterVol.index()] = p.filter_vol.value();
-        for (i, pressed) in pad_params.iter().enumerate() {
-            current[4 + i] = f32::from(u8::from(*pressed));
+        for (i, pad) in p.pads.iter().enumerate() {
+            current[4 + i] = f32::from(u8::from(pad.pressed.value()));
         }
         current[CcTarget::Output.index()] = p.output.modulated_normalized_value();
         self.cc_current = current;
+    }
+
+    /// The panel as the firmware sees it: host parameters, overridden by MIDI CC.
+    fn inputs(&mut self, editor_pads: u8) -> Inputs {
+        self.read_cc_params();
+        let p = &self.params;
+        let pad_params: [bool; PADS] = std::array::from_fn(|i| p.pads[i].pressed.value());
+        let current = self.cc_current;
 
         let selector = self.cc.resolve(CcTarget::Selector, current[0]);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -189,6 +196,112 @@ impl Digicore {
         }
     }
 
+    /// Renders one host block into `channels` (all the same length), applying the host's events
+    /// at their sample positions and sending the trigger-out notes back.
+    fn render(
+        &mut self,
+        channels: &mut [&mut [f32]],
+        transport: &Transport,
+        host: &mut impl HostEvents,
+    ) {
+        let len = channels.first().map_or(0, |c| c.len());
+
+        // Settings that live outside the host parameters; skipped for a block if the editor
+        // holds the lock.
+        if let Ok(state) = self.params.state.try_read() {
+            self.cc.set_map(state.cc_map);
+            self.machine.set_pad_notes(state.pad_notes);
+            self.machine.set_trigger_note(state.trigger_note);
+        }
+
+        while let Ok(cmd) = self.audio.commands.pop() {
+            if let Some(garbage) = self.machine.command(cmd) {
+                // If the ring is full the buffer is dropped here; it never is in practice.
+                let _ = self.audio.garbage.push(garbage);
+            }
+        }
+
+        let options = self.sync_options();
+        self.machine.set_transport(transport, options);
+        let editor_pads = self.editor_pads(len);
+        // CCs at the block's first sample are measured against this block's parameter values.
+        self.read_cc_params();
+
+        let mut next_event = host.next_event();
+        let mut start = 0;
+        while start < len {
+            // Apply every event due at `start`, then render up to the next one.
+            while let Some(event) = next_event {
+                let timing = event.timing() as usize;
+                if timing > start {
+                    break;
+                }
+                match event {
+                    NoteEvent::NoteOn { note, velocity, .. } => {
+                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                        let v = (velocity * 127.0).round().clamp(1.0, 127.0) as u8;
+                        self.machine.note(note, v);
+                    }
+                    NoteEvent::NoteOff { note, .. } => self.machine.note(note, 0),
+                    NoteEvent::MidiCC { cc, value, .. } => {
+                        let current = self.cc_current;
+                        self.cc.on_cc(&self.shared, cc, value, &current);
+                    }
+                    _ => {}
+                }
+                next_event = host.next_event();
+            }
+            let until = next_event.map_or(len, |e| (e.timing() as usize).clamp(start + 1, len));
+            let n = (until - start).min(MAX_CHUNK);
+
+            let inputs = self.inputs(editor_pads);
+            self.machine.set_inputs(inputs);
+            let output_cc = self
+                .cc
+                .resolve(CcTarget::Output, self.cc_current[CcTarget::Output.index()]);
+            let cc_gain = ((output_cc - self.cc_current[CcTarget::Output.index()]).abs() > 1e-6)
+                .then(|| self.params.output.preview_plain(output_cc));
+
+            let mono = &mut self.mono[..n];
+            let mut midi = [MidiOut {
+                offset: 0,
+                status: 0,
+                data1: 0,
+                data2: 0,
+            }; 16];
+            let mut midi_len = 0;
+            self.machine.process_with_midi(mono, &mut |m| {
+                if midi_len < midi.len() {
+                    midi[midi_len] = m;
+                    midi_len += 1;
+                }
+            });
+            for m in &midi[..midi_len] {
+                send_midi(host, start, n, *m);
+            }
+            for (i, s) in mono.iter().enumerate() {
+                let param_gain = self.params.output.smoothed.next();
+                let gain = cc_gain.unwrap_or(param_gain);
+                for ch in channels.iter_mut() {
+                    ch[start + i] = s * gain;
+                }
+            }
+            start += n;
+        }
+
+        // CC overrides for the editor to write back. Every target here takes a normalised value
+        // (the knobs' 0..1 range is their normalised range too).
+        for (slot, target) in self.shared.cc_overrides.iter().zip(shared::CC_WRITE_BACK) {
+            let bits = self
+                .cc
+                .active(target)
+                .map_or(shared::NO_OVERRIDE, f32::to_bits);
+            slot.store(bits, Ordering::Relaxed);
+        }
+
+        self.publish();
+    }
+
     fn publish(&mut self) {
         self.machine.snapshot(&mut self.snapshot);
         if let Ok(mut snap) = self.shared.snapshot.try_lock() {
@@ -210,21 +323,58 @@ impl Digicore {
     }
 }
 
-fn send_midi(context: &mut impl ProcessContext<Digicore>, start: usize, len: usize, m: MidiOut) {
+/// The host's event streams for one block: what [`Digicore::render`] needs from the process
+/// context besides the audio buffers. Tests drive it with their own events.
+trait HostEvents {
+    fn next_event(&mut self) -> Option<PluginNoteEvent<Digicore>>;
+    fn send_event(&mut self, event: PluginNoteEvent<Digicore>);
+}
+
+struct ContextEvents<'a, C>(&'a mut C);
+
+impl<C: ProcessContext<Digicore>> HostEvents for ContextEvents<'_, C> {
+    fn next_event(&mut self) -> Option<PluginNoteEvent<Digicore>> {
+        self.0.next_event()
+    }
+
+    fn send_event(&mut self, event: PluginNoteEvent<Digicore>) {
+        self.0.send_event(event);
+    }
+}
+
+/// The host transport as the machine takes it.
+fn machine_transport(t: &nih_plug::context::process::Transport) -> Transport {
+    Transport {
+        playing: t.playing,
+        bpm: t.tempo.unwrap_or(120.0),
+        ppq_pos: t.pos_beats().unwrap_or(0.0),
+        bar_start_ppq: t.bar_start_pos_beats().unwrap_or(0.0),
+        time_sig_num: t
+            .time_sig_numerator
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(4),
+        time_sig_den: t
+            .time_sig_denominator
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(4),
+    }
+}
+
+fn send_midi(host: &mut impl HostEvents, start: usize, len: usize, m: MidiOut) {
     let timing = u32::try_from(start).unwrap_or(0)
         + m.offset
             .min(u32::try_from(len.saturating_sub(1)).unwrap_or(0));
     let channel = m.status & 0x0f;
     let velocity = f32::from(m.data2) / 127.0;
     match m.status & 0xf0 {
-        0x90 if m.data2 > 0 => context.send_event(NoteEvent::NoteOn {
+        0x90 if m.data2 > 0 => host.send_event(NoteEvent::NoteOn {
             timing,
             voice_id: None,
             channel,
             note: m.data1,
             velocity,
         }),
-        0x80 | 0x90 => context.send_event(NoteEvent::NoteOff {
+        0x80 | 0x90 => host.send_event(NoteEvent::NoteOff {
             timing,
             voice_id: None,
             channel,
@@ -293,116 +443,8 @@ impl Plugin for Digicore {
         _aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
-        let len = buffer.samples();
-
-        // Settings that live outside the host parameters; skipped for a block if the editor
-        // holds the lock.
-        if let Ok(state) = self.params.state.try_read() {
-            self.cc.set_map(state.cc_map);
-            self.machine.set_pad_notes(state.pad_notes);
-            self.machine.set_trigger_note(state.trigger_note);
-        }
-
-        while let Ok(cmd) = self.audio.commands.pop() {
-            if let Some(garbage) = self.machine.command(cmd) {
-                // If the ring is full the buffer is dropped here; it never is in practice.
-                let _ = self.audio.garbage.push(garbage);
-            }
-        }
-
-        let t = context.transport();
-        let transport = Transport {
-            playing: t.playing,
-            bpm: t.tempo.unwrap_or(120.0),
-            ppq_pos: t.pos_beats().unwrap_or(0.0),
-            bar_start_ppq: t.bar_start_pos_beats().unwrap_or(0.0),
-            time_sig_num: t
-                .time_sig_numerator
-                .and_then(|n| u32::try_from(n).ok())
-                .unwrap_or(4),
-            time_sig_den: t
-                .time_sig_denominator
-                .and_then(|n| u32::try_from(n).ok())
-                .unwrap_or(4),
-        };
-        let options = self.sync_options();
-        self.machine.set_transport(&transport, options);
-        let editor_pads = self.editor_pads(len);
-
-        let channels = buffer.as_slice();
-        let mut next_event = context.next_event();
-        let mut start = 0;
-        while start < len {
-            // Apply every event due at `start`, then render up to the next one.
-            while let Some(event) = next_event {
-                let timing = event.timing() as usize;
-                if timing > start {
-                    break;
-                }
-                match event {
-                    NoteEvent::NoteOn { note, velocity, .. } => {
-                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                        let v = (velocity * 127.0).round().clamp(1.0, 127.0) as u8;
-                        self.machine.note(note, v);
-                    }
-                    NoteEvent::NoteOff { note, .. } => self.machine.note(note, 0),
-                    NoteEvent::MidiCC { cc, value, .. } => {
-                        let current = self.cc_current;
-                        self.cc.on_cc(&self.shared, cc, value, &current);
-                    }
-                    _ => {}
-                }
-                next_event = context.next_event();
-            }
-            let until = next_event.map_or(len, |e| (e.timing() as usize).clamp(start + 1, len));
-            let n = (until - start).min(MAX_CHUNK);
-
-            let inputs = self.inputs(editor_pads);
-            self.machine.set_inputs(inputs);
-            let output_cc = self
-                .cc
-                .resolve(CcTarget::Output, self.cc_current[CcTarget::Output.index()]);
-            let cc_gain = ((output_cc - self.cc_current[CcTarget::Output.index()]).abs() > 1e-6)
-                .then(|| self.params.output.preview_plain(output_cc));
-
-            let mono = &mut self.mono[..n];
-            let mut midi = [MidiOut {
-                offset: 0,
-                status: 0,
-                data1: 0,
-                data2: 0,
-            }; 16];
-            let mut midi_len = 0;
-            self.machine.process_with_midi(mono, &mut |m| {
-                if midi_len < midi.len() {
-                    midi[midi_len] = m;
-                    midi_len += 1;
-                }
-            });
-            for m in &midi[..midi_len] {
-                send_midi(context, start, n, *m);
-            }
-            for (i, s) in mono.iter().enumerate() {
-                let param_gain = self.params.output.smoothed.next();
-                let gain = cc_gain.unwrap_or(param_gain);
-                for ch in channels.iter_mut() {
-                    ch[start + i] = s * gain;
-                }
-            }
-            start += n;
-        }
-
-        // CC overrides for the editor to write back. Every target here takes a normalised value
-        // (the knobs' 0..1 range is their normalised range too).
-        for (slot, target) in self.shared.cc_overrides.iter().zip(shared::CC_WRITE_BACK) {
-            let bits = self
-                .cc
-                .active(target)
-                .map_or(shared::NO_OVERRIDE, f32::to_bits);
-            slot.store(bits, Ordering::Relaxed);
-        }
-
-        self.publish();
+        let transport = machine_transport(context.transport());
+        self.render(buffer.as_slice(), &transport, &mut ContextEvents(context));
         ProcessStatus::Normal
     }
 }
@@ -431,6 +473,9 @@ nih_export_clap!(Digicore);
 nih_export_vst3!(Digicore);
 #[cfg(target_os = "macos")]
 clap_wrapper::export_auv2!();
+
+#[cfg(test)]
+mod host_tests;
 
 #[cfg(test)]
 mod tests {
