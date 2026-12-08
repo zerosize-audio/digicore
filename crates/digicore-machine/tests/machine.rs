@@ -752,3 +752,125 @@ fn every_supported_sample_rate_plays_in_time() {
         );
     }
 }
+
+/// Firmware pad state after rendering `blocks` blocks of 512.
+fn pads_after(m: &mut Machine, blocks: usize) -> u8 {
+    let opts = host(SyncMode::Host, Resync::OneBar, RandomMode::Locked);
+    let mut snap = UiSnapshot::default();
+    for _ in 0..blocks {
+        render(m, 512, || 512, 120.0, 0.0, true, opts);
+    }
+    m.snapshot(&mut snap);
+    snap.pads
+}
+
+#[test]
+fn a_held_note_holds_its_pad_while_the_host_resends_the_pad_notes() {
+    let mut m = machine();
+    pads_after(&mut m, 40);
+    m.note(38, 100);
+    for _ in 0..20 {
+        // The plugin passes the saved pad notes on every block.
+        m.set_pad_notes(NOTES);
+        assert_eq!(pads_after(&mut m, 1), 0b10);
+    }
+    m.note(38, 0);
+    assert_eq!(pads_after(&mut m, 2), 0);
+}
+
+#[test]
+fn changing_the_pad_notes_releases_held_pads() {
+    let mut m = machine();
+    pads_after(&mut m, 40);
+    m.note(36, 100);
+    assert_eq!(pads_after(&mut m, 2), 0b1);
+    m.set_pad_notes([60, 61, 62, 63, 64, 65, 66, 67]);
+    assert_eq!(pads_after(&mut m, 2), 0);
+    m.note(36, 100);
+    assert_eq!(pads_after(&mut m, 2), 0, "36 is no longer a pad");
+    m.note(67, 100);
+    assert_eq!(pads_after(&mut m, 2), 0b1000_0000);
+    m.all_notes_off();
+    assert_eq!(pads_after(&mut m, 2), 0);
+}
+
+#[test]
+fn trigger_out_sends_the_chosen_note_on_and_off() {
+    let opts = host(SyncMode::Host, Resync::OneBar, RandomMode::Locked);
+    let mut m = machine();
+    m.set_trigger_note(Some(0xff));
+    let len = SR as usize * 4;
+    let mut out = vec![0.0f32; 512];
+    let mut events = Vec::new();
+    let mut pos = 0usize;
+    while pos < len {
+        let ppq = pos as f64 / f64::from(SR) * 2.0;
+        let t = Transport {
+            playing: true,
+            bpm: 120.0,
+            ppq_pos: ppq,
+            bar_start_ppq: (ppq / 4.0).floor() * 4.0,
+            time_sig_num: 4,
+            time_sig_den: 4,
+        };
+        m.set_transport(&t, opts);
+        m.process_with_midi(&mut out, &mut |e: MidiOut| {
+            if e.data1 == 0x7f {
+                events.push((pos + e.offset as usize, e.status, e.data2));
+            }
+        });
+        pos += 512;
+    }
+    assert!(events.len() >= 4, "trigger edges: {events:?}");
+    // Alternating on (velocity 100) and off, in time order, masked to a 7-bit note.
+    for pair in events.windows(2) {
+        assert!(pair[0].0 <= pair[1].0);
+        assert_ne!(pair[0].1, pair[1].1, "on and off alternate");
+    }
+    for &(_, status, velocity) in &events {
+        match status {
+            0x90 => assert_eq!(velocity, 100),
+            0x80 => assert_eq!(velocity, 0),
+            s => panic!("status {s:#x}"),
+        }
+    }
+
+    m.set_trigger_note(None);
+    let mut more = 0;
+    m.process_with_midi(&mut out, &mut |e: MidiOut| {
+        more += usize::from(e.data1 == 0x7f);
+    });
+    assert_eq!(more, 0, "off sends nothing");
+}
+
+#[test]
+fn an_invalid_or_oversized_bank_is_refused_and_the_old_one_kept() {
+    use digicore_machine::BankError;
+    let mut m = machine();
+    let mut snap = UiSnapshot::default();
+    m.snapshot(&mut snap);
+    let count = snap.sample_count;
+    assert!(count > 0);
+
+    assert_eq!(m.set_bank(&[0x12; 4096]), Err(BankError::Invalid));
+    assert_eq!(BankError::Invalid.to_string(), "not a valid digicore bank");
+    let huge = vec![0xff; 32 * 1024 * 1024];
+    assert_eq!(m.set_bank(&huge), Err(BankError::TooLarge));
+    assert!(BankError::TooLarge.to_string().contains("larger"));
+
+    m.snapshot(&mut snap);
+    assert_eq!(snap.sample_count, count, "the bank in use is kept");
+}
+
+#[test]
+fn reports_its_rate_and_counts_ticks() {
+    let mut m = Machine::new(48_000.0);
+    assert!((m.sample_rate() - 48_000.0).abs() < f32::EPSILON);
+    let before = m.tick();
+    let mut out = vec![0.0f32; 4800];
+    m.process(&mut out);
+    // 0.1 s of the 121 093.75 Hz carrier, give or take the resampler's phase.
+    let ticks = m.tick() - before;
+    assert!((12_000..=12_220).contains(&ticks), "{ticks}");
+    assert!(Machine::default().sample_rate() > 0.0);
+}

@@ -399,10 +399,13 @@ impl Machine {
         self.dac.set_filter_vol(i.filter_vol);
     }
 
-    /// MIDI notes for pads 1-8 (default 36 38 40 41 43 45 47 48).
+    /// MIDI notes for pads 1-8 (default 36 38 40 41 43 45 47 48). Changing them releases the
+    /// pads held by MIDI; setting the same notes again (as a host does every block) keeps them.
     pub fn set_pad_notes(&mut self, notes: [u8; 8]) {
-        self.pad_notes = notes;
-        self.midi_pads = 0;
+        if notes != self.pad_notes {
+            self.pad_notes = notes;
+            self.midi_pads = 0;
+        }
     }
 
     /// A MIDI note on (velocity > 0) or off: holds or releases the pads mapped to it.
