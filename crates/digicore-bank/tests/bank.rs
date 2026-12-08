@@ -485,3 +485,62 @@ fn factory_bank_is_deterministic_and_valid() {
         assert_eq!(digicore_bank::pcm_peak(&s.pcm), s.peak);
     }
 }
+
+#[test]
+fn sample_lengths_and_slices() {
+    let s = sample("x", 120, 4, vec![128; 24_000]);
+    assert_eq!(s.slices(), 8);
+    assert_eq!(s.frames(), 24_000);
+    assert!((s.seconds() - 1.0).abs() < 1e-12);
+}
+
+#[test]
+fn an_oversized_bank_cannot_be_written() {
+    let many = Bank {
+        name: String::new(),
+        samples: vec![sample("s", 120, 1, vec![128]); MAX_SAMPLES + 1],
+    };
+    assert!(matches!(many.to_blob(), Err(BankError::Capacity(_))));
+    assert!(matches!(many.to_dcbank(), Err(BankError::Capacity(_))));
+
+    let big = Bank {
+        name: String::new(),
+        samples: vec![sample("big", 120, 4, vec![128; CAPACITY_BYTES / 2 + 1]); 2],
+    };
+    let err = big.to_blob().unwrap_err();
+    assert!(matches!(err, BankError::Capacity(_)));
+    assert!(err.to_string().contains("at most"), "{err}");
+}
+
+#[test]
+fn audio_that_is_not_audio_is_refused() {
+    assert!(matches!(
+        import_bytes("x.wav", b"RIFF....WAVE".to_vec()),
+        Err(BankError::Decode(_))
+    ));
+    assert!(matches!(
+        import_bytes("x.txt", b"hello, not audio".to_vec()),
+        Err(BankError::Decode(_))
+    ));
+    // A valid WAV with no frames decodes to nothing.
+    let empty = wav_bytes(&[], 1, 44_100);
+    let err = import_bytes("empty.wav", empty).unwrap_err();
+    assert!(matches!(err, BankError::Decode(_)), "{err}");
+}
+
+#[test]
+fn a_missing_file_is_an_io_error() {
+    let path = std::env::temp_dir().join("digicore-definitely-missing.wav");
+    assert!(matches!(import_file(&path), Err(BankError::Io(_))));
+    assert!(matches!(Bank::load(&path), Err(BankError::Io(_))));
+}
+
+#[test]
+fn a_bank_saves_and_loads_through_a_file() {
+    let path = std::env::temp_dir().join(format!("digicore-bank-{}.dcbank", std::process::id()));
+    let bank = test_bank();
+    bank.save_dcbank(&path).unwrap();
+    let loaded = Bank::load(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(loaded.samples, bank.samples);
+}
