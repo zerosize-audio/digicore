@@ -367,6 +367,9 @@ fn nav_bar(ui: &mut egui::Ui, gui: &mut Gui) {
 }
 
 #[cfg(test)]
+mod editor_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
