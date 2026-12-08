@@ -24,7 +24,7 @@ pub const EDITOR_SIZE: (u32, u32) = (1200, 800);
 
 /// Credit line for the upstream firmware (MIT), shown in the editor and the About page.
 pub const CREDIT: &str =
-    "DSP and behaviour based on Pikocore firmware by Zack Scholl / Infinite Digits (MIT)";
+    "DSP and behaviour based on the Pikocore firmware by Zack Scholl / Infinite Digits (MIT)";
 
 /// Largest block the plugin pre-allocates for; longer host blocks are processed in chunks.
 const MAX_CHUNK: usize = 4096;

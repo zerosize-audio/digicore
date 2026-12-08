@@ -1,4 +1,4 @@
-# pikocore firmware (vendored subset)
+# Pikocore firmware (vendored subset)
 
 Upstream: https://github.com/schollz/pikocore at commit
 `1af735ed294ac50db24c54e7f5e26601e3dc3aa5`. Copyright (c) 2023 Zack Scholl, MIT licence (see

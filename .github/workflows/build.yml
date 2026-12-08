@@ -286,6 +286,9 @@ jobs:
           digicore is free software under the GPL-3.0 (LICENSE-GPL-3.0). Source code for this build:
             ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}
           Third-party notices: THIRD_PARTY_NOTICES.md and OFL-Geist.txt.
+
+          Based on the Pikocore firmware by Zack Scholl / Infinite Digits (MIT).
+          Get the hardware: https://shop.infinitedigits.co/collections/pikocore
           EOF
           case "$LABEL" in
             macOS) ditto -c -k --keepParent "$stage" "dist/$name.zip" ;;
@@ -321,3 +324,5 @@ jobs:
           body: |
             Builds for macOS (universal), Windows and Linux: CLAP, VST3, the Audio Unit on macOS, and a standalone app.
             Setup and details: ${{ github.server_url }}/${{ github.repository }}#readme
+
+            Based on the [Pikocore](https://github.com/schollz/pikocore) firmware by Zack Scholl / Infinite Digits (MIT). Get the hardware: https://shop.infinitedigits.co/collections/pikocore
