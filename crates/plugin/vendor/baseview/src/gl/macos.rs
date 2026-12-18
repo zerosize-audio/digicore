@@ -66,32 +66,45 @@ impl GlContext {
             return Err(GlError::VersionNotSupported);
         };
 
-        #[rustfmt::skip]
-        let mut attrs = vec![
-            NSOpenGLPFAOpenGLProfile as u32, version as u32,
-            NSOpenGLPFAColorSize as u32, (config.red_bits + config.blue_bits + config.green_bits) as u32,
-            NSOpenGLPFAAlphaSize as u32, config.alpha_bits as u32,
-            NSOpenGLPFADepthSize as u32, config.depth_bits as u32,
-            NSOpenGLPFAStencilSize as u32, config.stencil_bits as u32,
-            NSOpenGLPFAAccelerated as u32,
-        ];
-
-        if config.samples.is_some() {
+        // Patched for digicore: a hardware renderer is preferred, not required. Macs without one
+        // (virtual machines, CI runners) still have Apple's software renderer.
+        let pixel_format_attrs = |accelerated: bool| {
             #[rustfmt::skip]
-            attrs.extend_from_slice(&[
-                NSOpenGLPFAMultisample as u32,
-                NSOpenGLPFASampleBuffers as u32, 1,
-                NSOpenGLPFASamples as u32, config.samples.unwrap() as u32,
-            ]);
+            let mut attrs = vec![
+                NSOpenGLPFAOpenGLProfile as u32, version as u32,
+                NSOpenGLPFAColorSize as u32, (config.red_bits + config.blue_bits + config.green_bits) as u32,
+                NSOpenGLPFAAlphaSize as u32, config.alpha_bits as u32,
+                NSOpenGLPFADepthSize as u32, config.depth_bits as u32,
+                NSOpenGLPFAStencilSize as u32, config.stencil_bits as u32,
+            ];
+
+            if accelerated {
+                attrs.push(NSOpenGLPFAAccelerated as u32);
+            }
+
+            if let Some(samples) = config.samples {
+                #[rustfmt::skip]
+                attrs.extend_from_slice(&[
+                    NSOpenGLPFAMultisample as u32,
+                    NSOpenGLPFASampleBuffers as u32, 1,
+                    NSOpenGLPFASamples as u32, samples as u32,
+                ]);
+            }
+
+            if config.double_buffer {
+                attrs.push(NSOpenGLPFADoubleBuffer as u32);
+            }
+
+            attrs.push(0);
+            attrs
+        };
+
+        let mut pixel_format =
+            NSOpenGLPixelFormat::alloc(nil).initWithAttributes_(&pixel_format_attrs(true));
+        if pixel_format == nil {
+            pixel_format =
+                NSOpenGLPixelFormat::alloc(nil).initWithAttributes_(&pixel_format_attrs(false));
         }
-
-        if config.double_buffer {
-            attrs.push(NSOpenGLPFADoubleBuffer as u32);
-        }
-
-        attrs.push(0);
-
-        let pixel_format = NSOpenGLPixelFormat::alloc(nil).initWithAttributes_(&attrs);
 
         if pixel_format == nil {
             return Err(GlError::CreationFailed(()));

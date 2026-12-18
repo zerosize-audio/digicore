@@ -31,6 +31,8 @@ Search for "Patched for digicore" to find them.
   Where there is none (Xvfb, remote X, some VMs), baseview panicked on Linux, which takes the host
   down, and on Windows went on with an invalid pixel format. Nothing turns on sRGB output, so the
   editor draws the same either way.
+- `baseview/src/gl/macos.rs`: a hardware OpenGL renderer is preferred, not required, so the editor
+  opens on Macs without one (virtual machines, CI runners) with Apple's software renderer.
 - `egui-baseview/src/window.rs`: on `WillClose`, destroys the renderer; also keeps the pointer while a
   drag leaves the window.
 - `egui-baseview/src/renderer/opengl/renderer.rs`: `Renderer::destroy` deletes the painter's GL objects

@@ -205,7 +205,25 @@ jobs:
               smoke arm64 arch -arm64 ./digicore-standalone
               smoke x86_64 arch -x86_64 ./digicore-standalone
               ;;
-            Windows) smoke native ./digicore-standalone.exe ;;
+            Windows)
+              # The runners only have Microsoft's OpenGL 1.1, which the editor can't use. Mesa's
+              # software renderer (MIT), placed next to the program, stands in. CI only: it is
+              # never packaged.
+              mesa="$RUNNER_TEMP/mesa"
+              mkdir -p "$mesa"
+              (
+                cd "$mesa"
+                curl -fsSL -o mesa.7z \
+                  https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-msvc.7z
+                echo "c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08  mesa.7z" | sha256sum -c -
+                7z e -y mesa.7z x64/opengl32.dll x64/libgallium_wgl.dll > /dev/null
+                rm mesa.7z
+              )
+              app="$RUNNER_TEMP/standalone"
+              mkdir -p "$app"
+              cp digicore-standalone.exe "$mesa"/*.dll "$app/"
+              GALLIUM_DRIVER=llvmpipe smoke native "$app/digicore-standalone.exe"
+              ;;
             Linux)
               (Xvfb :99 -screen 0 1920x1080x24 > /dev/null 2>&1 &)
               sleep 2
@@ -269,8 +287,12 @@ jobs:
             *) pluginval="$tools/pluginval" ;;
           esac
           validator=$(find "$tools/vst3sdk/build/bin" -type f \( -name validator -o -name validator.exe \) | head -1)
-          # pluginval opens the editor too. On Linux it uses the standalone step's display.
-          [ "$RUNNER_OS" = Linux ] && export DISPLAY=:99
+          # pluginval opens the editor too. On Linux it uses the standalone step's display; on
+          # Windows, the standalone step's Mesa, put next to pluginval.
+          case "$RUNNER_OS" in
+            Linux) export DISPLAY=:99 ;;
+            Windows) cp "$RUNNER_TEMP/mesa"/*.dll "$tools/"; export GALLIUM_DRIVER=llvmpipe ;;
+          esac
           "$tools/bin/clap-validator" validate --only-failed digicore.clap
           "$validator" digicore.vst3
           pv=(--strictness-level 10 --validate-in-process --timeout-ms 300000)
