@@ -163,28 +163,40 @@ impl GlContext {
         errors::XErrorHandler::handle(display, |error_handler| {
             let screen = xlib::XDefaultScreen(display);
 
-            #[rustfmt::skip]
-                let fb_attribs = [
-                glx::GLX_X_RENDERABLE, 1,
-                glx::GLX_X_VISUAL_TYPE, glx::GLX_TRUE_COLOR,
-                glx::GLX_DRAWABLE_TYPE, glx::GLX_WINDOW_BIT,
-                glx::GLX_RENDER_TYPE, glx::GLX_RGBA_BIT,
-                glx::GLX_RED_SIZE, config.red_bits as i32,
-                glx::GLX_GREEN_SIZE, config.green_bits as i32,
-                glx::GLX_BLUE_SIZE, config.blue_bits as i32,
-                glx::GLX_ALPHA_SIZE, config.alpha_bits as i32,
-                glx::GLX_DEPTH_SIZE, config.depth_bits as i32,
-                glx::GLX_STENCIL_SIZE, config.stencil_bits as i32,
-                glx::GLX_DOUBLEBUFFER, config.double_buffer as i32,
-                glx::GLX_SAMPLE_BUFFERS, config.samples.is_some() as i32,
-                glx::GLX_SAMPLES, config.samples.unwrap_or(0) as i32,
-                GLX_FRAMEBUFFER_SRGB_CAPABLE_ARB, config.srgb as i32,
-                0,
-            ];
-
+            // Patched for digicore: an sRGB-capable config is preferred, not required. Xvfb,
+            // remote X and some VMs offer none, and baseview would then panic (taking the host
+            // down). Nothing enables GL_FRAMEBUFFER_SRGB, so a plain config draws the same.
+            let mut fb_config = std::ptr::null_mut();
             let mut n_configs = 0;
-            let fb_config =
-                glx::glXChooseFBConfig(display, screen, fb_attribs.as_ptr(), &mut n_configs);
+            for srgb in if config.srgb { &[true, false][..] } else { &[false][..] } {
+                #[rustfmt::skip]
+                let mut fb_attribs = vec![
+                    glx::GLX_X_RENDERABLE, 1,
+                    glx::GLX_X_VISUAL_TYPE, glx::GLX_TRUE_COLOR,
+                    glx::GLX_DRAWABLE_TYPE, glx::GLX_WINDOW_BIT,
+                    glx::GLX_RENDER_TYPE, glx::GLX_RGBA_BIT,
+                    glx::GLX_RED_SIZE, config.red_bits as i32,
+                    glx::GLX_GREEN_SIZE, config.green_bits as i32,
+                    glx::GLX_BLUE_SIZE, config.blue_bits as i32,
+                    glx::GLX_ALPHA_SIZE, config.alpha_bits as i32,
+                    glx::GLX_DEPTH_SIZE, config.depth_bits as i32,
+                    glx::GLX_STENCIL_SIZE, config.stencil_bits as i32,
+                    glx::GLX_DOUBLEBUFFER, config.double_buffer as i32,
+                    glx::GLX_SAMPLE_BUFFERS, config.samples.is_some() as i32,
+                    glx::GLX_SAMPLES, config.samples.unwrap_or(0) as i32,
+                ];
+                if *srgb {
+                    fb_attribs.extend([GLX_FRAMEBUFFER_SRGB_CAPABLE_ARB, 1]);
+                }
+                fb_attribs.push(0);
+
+                n_configs = 0;
+                fb_config =
+                    glx::glXChooseFBConfig(display, screen, fb_attribs.as_ptr(), &mut n_configs);
+                if n_configs > 0 && !fb_config.is_null() {
+                    break;
+                }
+            }
 
             error_handler.check()?;
             if n_configs <= 0 || fb_config.is_null() {

@@ -203,35 +203,45 @@ impl GlContext {
 
         let hdc = GetDC(hwnd);
 
-        #[rustfmt::skip]
-        let pixel_format_attribs = [
-            WGL_DRAW_TO_WINDOW_ARB, 1,
-            WGL_ACCELERATION_ARB, WGL_FULL_ACCELERATION_ARB,
-            WGL_SUPPORT_OPENGL_ARB, 1,
-            WGL_DOUBLE_BUFFER_ARB, config.double_buffer as i32,
-            WGL_PIXEL_TYPE_ARB, WGL_TYPE_RGBA_ARB,
-            WGL_RED_BITS_ARB, config.red_bits as i32,
-            WGL_GREEN_BITS_ARB, config.green_bits as i32,
-            WGL_BLUE_BITS_ARB, config.blue_bits as i32,
-            WGL_ALPHA_BITS_ARB, config.alpha_bits as i32,
-            WGL_DEPTH_BITS_ARB, config.depth_bits as i32,
-            WGL_STENCIL_BITS_ARB, config.stencil_bits as i32,
-            WGL_SAMPLE_BUFFERS_ARB, config.samples.is_some() as i32,
-            WGL_SAMPLES_ARB, config.samples.unwrap_or(0) as i32,
-            WGL_FRAMEBUFFER_SRGB_CAPABLE_ARB, config.srgb as i32,
-            0,
-        ];
-
+        // Patched for digicore: an sRGB-capable format is preferred, not required (see gl/x11.rs).
         let mut pixel_format = 0;
         let mut num_formats = 0;
-        wglChoosePixelFormatARB.unwrap()(
-            hdc,
-            pixel_format_attribs.as_ptr(),
-            std::ptr::null(),
-            1,
-            &mut pixel_format,
-            &mut num_formats,
-        );
+        for srgb in if config.srgb { &[true, false][..] } else { &[false][..] } {
+            #[rustfmt::skip]
+            let mut pixel_format_attribs = vec![
+                WGL_DRAW_TO_WINDOW_ARB, 1,
+                WGL_ACCELERATION_ARB, WGL_FULL_ACCELERATION_ARB,
+                WGL_SUPPORT_OPENGL_ARB, 1,
+                WGL_DOUBLE_BUFFER_ARB, config.double_buffer as i32,
+                WGL_PIXEL_TYPE_ARB, WGL_TYPE_RGBA_ARB,
+                WGL_RED_BITS_ARB, config.red_bits as i32,
+                WGL_GREEN_BITS_ARB, config.green_bits as i32,
+                WGL_BLUE_BITS_ARB, config.blue_bits as i32,
+                WGL_ALPHA_BITS_ARB, config.alpha_bits as i32,
+                WGL_DEPTH_BITS_ARB, config.depth_bits as i32,
+                WGL_STENCIL_BITS_ARB, config.stencil_bits as i32,
+                WGL_SAMPLE_BUFFERS_ARB, config.samples.is_some() as i32,
+                WGL_SAMPLES_ARB, config.samples.unwrap_or(0) as i32,
+            ];
+            if *srgb {
+                pixel_format_attribs.extend([WGL_FRAMEBUFFER_SRGB_CAPABLE_ARB, 1]);
+            }
+            pixel_format_attribs.push(0);
+
+            pixel_format = 0;
+            num_formats = 0;
+            wglChoosePixelFormatARB.unwrap()(
+                hdc,
+                pixel_format_attribs.as_ptr(),
+                std::ptr::null(),
+                1,
+                &mut pixel_format,
+                &mut num_formats,
+            );
+            if num_formats > 0 {
+                break;
+            }
+        }
 
         let mut pfd: PIXELFORMATDESCRIPTOR = std::mem::zeroed();
         DescribePixelFormat(
