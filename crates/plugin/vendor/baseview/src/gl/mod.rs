@@ -95,6 +95,19 @@ impl GlContext {
         self.context.make_current();
     }
 
+    /// Like `make_current`, but says whether it worked. On X11 it fails once the window is gone
+    /// (the host destroyed the parent first); elsewhere it always returns true. Patched for
+    /// digicore (see vendor/README.md).
+    pub unsafe fn try_make_current(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return self.context.try_make_current();
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.context.make_current();
+            true
+        }
+    }
+
     pub unsafe fn make_not_current(&self) {
         self.context.make_not_current();
     }

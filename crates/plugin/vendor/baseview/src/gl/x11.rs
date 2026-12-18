@@ -218,23 +218,25 @@ impl GlContext {
         })
     }
 
+    // Patched for digicore: these report or ignore X errors instead of panicking. When the host
+    // destroys the parent window before the editor thread has stopped, the window is already
+    // gone and every call fails; a panic there only killed the editor thread.
     pub unsafe fn make_current(&self) {
+        self.try_make_current();
+    }
+
+    /// Whether the context is now current: false once the window is gone.
+    pub unsafe fn try_make_current(&self) -> bool {
         errors::XErrorHandler::handle(self.display, |error_handler| {
             let res = glx::glXMakeCurrent(self.display, self.window, self.context);
-            error_handler.check().unwrap();
-            if res == 0 {
-                panic!("make_current failed")
-            }
+            error_handler.check().is_ok() && res != 0
         })
     }
 
     pub unsafe fn make_not_current(&self) {
         errors::XErrorHandler::handle(self.display, |error_handler| {
-            let res = glx::glXMakeCurrent(self.display, 0, std::ptr::null_mut());
-            error_handler.check().unwrap();
-            if res == 0 {
-                panic!("make_not_current failed")
-            }
+            glx::glXMakeCurrent(self.display, 0, std::ptr::null_mut());
+            let _ = error_handler.check();
         })
     }
 
@@ -246,7 +248,7 @@ impl GlContext {
         unsafe {
             errors::XErrorHandler::handle(self.display, |error_handler| {
                 glx::glXSwapBuffers(self.display, self.window);
-                error_handler.check().unwrap();
+                let _ = error_handler.check();
             })
         }
     }

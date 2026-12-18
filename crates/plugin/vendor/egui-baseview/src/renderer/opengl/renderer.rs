@@ -80,9 +80,12 @@ impl Renderer {
         }
         if let Some(context) = window.gl_context() {
             unsafe {
-                context.make_current();
-                self.painter.destroy();
-                context.make_not_current();
+                // If the window is already gone (X11, host closed it first), so are its GL
+                // objects; deleting them in another context would hit that context's objects.
+                if context.try_make_current() {
+                    self.painter.destroy();
+                    context.make_not_current();
+                }
             }
         }
         self.destroyed = true;
@@ -112,8 +115,9 @@ impl Renderer {
         let context = window
             .gl_context()
             .expect("failed to get baseview gl context");
-        unsafe {
-            context.make_current();
+        // Patched for digicore: nothing to draw into once the window is gone (see `destroy`).
+        if !unsafe { context.try_make_current() } {
+            return;
         }
 
         unsafe {

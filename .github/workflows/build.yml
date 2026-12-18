@@ -293,18 +293,25 @@ jobs:
             Linux) export DISPLAY=:99 ;;
             Windows) cp "$RUNNER_TEMP/mesa"/*.dll "$tools/"; export GALLIUM_DRIVER=llvmpipe ;;
           esac
-          "$tools/bin/clap-validator" validate --only-failed digicore.clap
-          "$validator" digicore.vst3
+          # Runs a validator and fails if the plugin logged a panic, even when the validator
+          # itself passes (a panic on the editor's own thread doesn't fail pluginval).
+          check() {
+            local log="$RUNNER_TEMP/validator.log"
+            "$@" 2>&1 | tee "$log"
+            if grep -qi 'panicked' "$log"; then echo "the plugin panicked"; exit 1; fi
+          }
+          check "$tools/bin/clap-validator" validate --only-failed digicore.clap
+          check "$validator" digicore.vst3
           pv=(--strictness-level 10 --validate-in-process --timeout-ms 300000)
-          "$pluginval" "${pv[@]}" --validate digicore.vst3
+          check "$pluginval" "${pv[@]}" --validate digicore.vst3
           if [ "$RUNNER_OS" = macOS ]; then
             component="$HOME/Library/Audio/Plug-Ins/Components/digicore.component"
-            "$pluginval" "${pv[@]}" --validate "$component"
+            check "$pluginval" "${pv[@]}" --validate "$component"
             # The same checks on the Intel half of the universal bundles, under Rosetta.
-            arch -x86_64 "$tools/x86_64/bin/clap-validator" validate --only-failed digicore.clap
-            arch -x86_64 "$validator" digicore.vst3
-            arch -x86_64 "$pluginval" "${pv[@]}" --validate digicore.vst3
-            arch -x86_64 "$pluginval" "${pv[@]}" --validate "$component"
+            check arch -x86_64 "$tools/x86_64/bin/clap-validator" validate --only-failed digicore.clap
+            check arch -x86_64 "$validator" digicore.vst3
+            check arch -x86_64 "$pluginval" "${pv[@]}" --validate digicore.vst3
+            check arch -x86_64 "$pluginval" "${pv[@]}" --validate "$component"
           fi
 
       - name: Package

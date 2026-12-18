@@ -31,12 +31,17 @@ Search for "Patched for digicore" to find them.
   Where there is none (Xvfb, remote X, some VMs), baseview panicked on Linux, which takes the host
   down, and on Windows went on with an invalid pixel format. Nothing turns on sRGB output, so the
   editor draws the same either way.
+- `baseview/src/gl/x11.rs`, `mod.rs`: X errors from `make_current`, `make_not_current` and
+  `swap_buffers` no longer panic; `try_make_current` says whether the context became current.
+  When a host destroys the parent window before the editor thread stops (pluginval does), every
+  call fails, and the editor thread panicked.
 - `baseview/src/gl/macos.rs`: a hardware OpenGL renderer is preferred, not required, so the editor
   opens on Macs without one (virtual machines, CI runners) with Apple's software renderer.
 - `egui-baseview/src/window.rs`: on `WillClose`, destroys the renderer; also keeps the pointer while a
   drag leaves the window.
 - `egui-baseview/src/renderer/opengl/renderer.rs`: `Renderer::destroy` deletes the painter's GL objects
   in the window's own context, then restores the previous one.
+  Drawing and `destroy` are skipped when that context can't be made current (the window is gone).
 - `nih_plug_egui/src/lib.rs`: `EguiState::set_requested_size` is public, so the editor can ask the host
   for a new window size when the UI scale changes.
 - `nih_plug_egui/Cargo.toml`: depends on `egui-baseview` without default features, so egui's bundled
