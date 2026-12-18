@@ -10,6 +10,18 @@ Under the hood it's a port of the open-source firmware of the [Pikocore](https:/
 
 ## Download
 
+### With the Zerosize Audio manager
+
+The [Zerosize Audio manager](https://github.com/zerosize-audio/manager) installs digicore
+and keeps it up to date, along with the other zerosize-audio synths. Get it from its
+[latest release](https://github.com/zerosize-audio/manager/releases/latest), open it and
+click **INSTALL** on digicore. It puts the plugins in your per-user plugin folders, puts
+the standalone app in the zerosize-audio data folder, and on macOS clears the quarantine
+flag for you. The manager itself runs on macOS (Apple silicon), Windows and Linux; its
+README covers the one-time warning each system shows when you first open it.
+
+### By hand
+
 Each release has one zip per system:
 
 | System | File | Put the plugins in |
