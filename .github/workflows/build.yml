@@ -196,7 +196,12 @@ jobs:
           esac
           curl -fsSL -o "$tools/pluginval.zip" \
             "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/$zip"
-          (cd "$tools" && unzip -q pluginval.zip)
+          # Windows runner images no longer ship unzip; 7-Zip is there.
+          if [ "$RUNNER_OS" = Windows ]; then
+            (cd "$tools" && 7z x -y pluginval.zip > /dev/null)
+          else
+            (cd "$tools" && unzip -q pluginval.zip)
+          fi
           # Steinberg's validator, built from the VST3 SDK without VSTGUI or examples.
           git clone -q --depth 1 --branch v3.8.1_build_84 https://github.com/steinbergmedia/vst3sdk "$tools/vst3sdk"
           git -C "$tools/vst3sdk" submodule update -q --init --depth 1 base cmake pluginterfaces public.sdk
