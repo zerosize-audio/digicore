@@ -108,7 +108,7 @@ fn au_info_plist(version: &str, packed: u32) -> String {
          \t\t\t<key>description</key>\n\t\t\t<string>{NAME}</string>\n\
          \t\t\t<key>factoryFunction</key>\n\t\t\t<string>GetPluginFactoryAUV2</string>\n\
          \t\t\t<key>manufacturer</key>\n\t\t\t<string>Mykt</string>\n\
-         \t\t\t<key>name</key>\n\t\t\t<string>zerosize: {NAME}</string>\n\
+         \t\t\t<key>name</key>\n\t\t\t<string>Zerosize Audio: {NAME}</string>\n\
          \t\t\t<key>subtype</key>\n\t\t\t<string>Dgcr</string>\n\
          \t\t\t<key>type</key>\n\t\t\t<string>aumu</string>\n\
          \t\t\t<key>version</key>\n\t\t\t<integer>{packed}</integer>\n\
@@ -181,7 +181,7 @@ mod tests {
             "<string>aumu</string>",
             "<string>Dgcr</string>",
             "<string>Mykt</string>",
-            "<string>zerosize: digicore</string>",
+            "<string>Zerosize Audio: digicore</string>",
             "<string>GetPluginFactoryAUV2</string>",
             "<string>com.zerosize.digicore.component</string>",
             "<integer>259</integer>",

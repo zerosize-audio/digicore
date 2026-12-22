@@ -387,7 +387,7 @@ fn send_midi(host: &mut impl HostEvents, start: usize, len: usize, m: MidiOut) {
 
 impl Plugin for Digicore {
     const NAME: &'static str = "digicore";
-    const VENDOR: &'static str = "zerosize audio";
+    const VENDOR: &'static str = "Zerosize Audio";
     const URL: &'static str = "https://github.com/zerosize-audio/digicore";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
