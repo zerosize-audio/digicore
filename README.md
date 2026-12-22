@@ -103,6 +103,6 @@ Please don't contribute samples you didn't make yourself or that aren't public d
 
 The plugin (`crates/plugin`) is GPL-3.0, because it exports VST3 through GPL-licensed bindings. The core crates are MIT or Apache-2.0, at your option. See [LICENSE-GPL-3.0](LICENSE-GPL-3.0), [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
 
-DSP and behaviour are based on the Pikocore firmware by Zack Scholl / Infinite Digits (MIT). Fonts: Geist and Geist Mono (SIL OFL 1.1). Plugin framework: [nih-plug](https://github.com/robbert-vdh/nih-plug). The details are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+DSP and behaviour are based on the Pikocore firmware by Zack Scholl / Infinite Digits (MIT). Fonts: Geist and Geist Mono (SIL OFL 1.1). Plugin framework: [nih-plug](https://github.com/robbert-vdh/nih-plug). Editor controls: [zerosize-ui](https://github.com/zerosize-audio/ui). The details are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 digicore is an independent project. It is not affiliated with or endorsed by Infinite Digits.

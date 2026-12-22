@@ -1,98 +1,139 @@
-//! The four pages, laid out on the editor's fixed 1200 × 800 point canvas.
+//! The four pages, laid out on the editor's fixed 1280 × 960 point canvas with the zerosize-ui
+//! kit (see `examples/snapshot.rs` there for the reference layouts).
 
 pub mod bank;
 pub mod play;
 pub mod sequence;
 pub mod setup;
 
-use nih_plug_egui::egui::{
-    self, Align2, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
-};
+use nih_plug::prelude::{EnumParam, Param, ParamSetter};
+use nih_plug_egui::egui::{self, Rect, Response, Ui, UiBuilder, vec2};
+use zerosize_ui::metrics;
 
-use super::theme::{HAIRLINE_HI, HOVER, INK, INK_SEC, font_mono, with_alpha};
-use super::widgets::{text, text_width};
-use super::{Gui, Page};
+/// Steps a continuous parameter takes on a kit knob (the knob edits integers).
+pub const FINE: i32 = 1000;
+/// One wheel notch on a continuous knob: 2 % of the range.
+pub const FINE_WHEEL: i32 = 20;
 
-/// `rect` at `(x, y)` with size `(w, h)` on the canvas whose top-left is `o`.
+/// The rect at `(x, y)` with size `(w, h)` on the canvas of `ui`.
 #[must_use]
-pub fn at(o: Vec2, x: f32, y: f32, w: f32, h: f32) -> Rect {
-    Rect::from_min_size(pos2(x, y) + o, vec2(w, h))
+pub fn rect(ui: &Ui, x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect::from_min_size(ui.max_rect().min + vec2(x, y), vec2(w, h))
 }
 
-/// The page switch at the right of the top bar: a page name and the setup gear in one box.
-pub fn gear_nav(ui: &mut Ui, gui: &mut Gui, o: Vec2, target: Page) {
-    let label = target.title();
-    let tw = text_width(ui.painter(), label, font_mono(13.0), 2.0);
-    let text_w = tw + 32.0;
-    let total = text_w + 1.0 + 40.0;
-    let rect = at(o, 1160.0 - total, 12.0, total, 32.0);
-    let p = ui.painter().clone();
-    p.rect_stroke(
-        rect,
-        4.0,
-        Stroke::new(1.0_f32, HAIRLINE_HI),
-        StrokeKind::Inside,
-    );
+/// Lays out `add` inside `rect`.
+pub fn at<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope_builder(UiBuilder::new().max_rect(rect), add).inner
+}
 
-    let left = Rect::from_min_size(rect.min, vec2(text_w, 32.0));
-    let resp = ui
-        .interact(left, ui.id().with("nav-page"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if resp.hovered() {
-        p.rect_filled(left.shrink(1.0), 3.0, with_alpha(HOVER, 160));
-    }
-    text(
-        &p,
-        left.center(),
-        Align2::CENTER_CENTER,
-        label,
-        font_mono(13.0),
-        INK,
-        2.0,
-    );
-    if resp.clicked() {
-        gui.page = target;
-    }
-    let sep = left.right() + 0.5;
-    p.line_segment(
-        [
-            pos2(sep, rect.center().y - 9.0),
-            pos2(sep, rect.center().y + 9.0),
-        ],
-        Stroke::new(1.0_f32, HAIRLINE_HI),
-    );
+/// The header row across the top of the canvas, items left to right, 28 apart.
+pub fn header<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let r = rect(ui, 40.0, 0.0, 1200.0, metrics::HEADER_H);
+    at(ui, r, |ui| {
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 28.0;
+            add(ui)
+        })
+        .inner
+    })
+}
 
-    let right = Rect::from_min_max(pos2(sep + 0.5, rect.top()), rect.max);
-    let resp = ui
-        .interact(right, ui.id().with("nav-setup"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Setup");
-    if resp.hovered() {
-        p.rect_filled(right.shrink(1.0), 3.0, with_alpha(HOVER, 160));
+/// A continuous parameter on the fine integer scale of a kit knob.
+#[must_use]
+pub fn fine<P: Param>(param: &P) -> i32 {
+    (param.unmodulated_normalized_value() * FINE as f32).round() as i32
+}
+
+/// The plain value a fine knob position stands for.
+#[must_use]
+pub fn fine_plain<P: Param>(param: &P, v: i32) -> P::Plain {
+    param.preview_plain(v as f32 / FINE as f32)
+}
+
+/// Writes a knob's edit to `param` as host gestures: a drag is one gesture, any other change
+/// (wheel, reset, typed value) one gesture of its own. `normalized` is the value the knob now
+/// stands for, when it changed this frame.
+pub fn commit<P: Param>(setter: &ParamSetter, param: &P, resp: &Response, normalized: Option<f32>) {
+    if resp.drag_started() {
+        setter.begin_set_parameter(param);
     }
-    gear(
-        &p,
-        right.center(),
-        if gui.page == Page::Setup {
-            INK
-        } else {
-            INK_SEC
-        },
-    );
-    if resp.clicked() {
-        gui.page = Page::Setup;
+    if let Some(v) = normalized {
+        let v = param.preview_normalized(param.preview_plain(v));
+        let gesture = resp.dragged();
+        if !gesture {
+            setter.begin_set_parameter(param);
+        }
+        setter.set_parameter_normalized(param, v);
+        if !gesture {
+            setter.end_set_parameter(param);
+        }
+    }
+    if resp.drag_stopped() {
+        setter.end_set_parameter(param);
     }
 }
 
-/// The setup gear: a ring and eight spokes.
-fn gear(p: &egui::Painter, c: Pos2, color: egui::Color32) {
-    let s = 0.75;
-    let stroke = Stroke::new(1.3_f32, color);
-    p.circle_stroke(c, 3.2 * s, stroke);
-    for k in 0..8 {
-        let a = k as f32 * std::f32::consts::FRAC_PI_4;
-        let d = vec2(a.cos(), a.sin());
-        let (r0, r1) = if k % 2 == 0 { (6.5, 9.5) } else { (6.0, 8.8) };
-        p.line_segment([c + d * r0 * s, c + d * r1 * s], stroke);
+/// Sets a host parameter as a single begin/set/end gesture.
+pub fn set_param<P: Param>(setter: &ParamSetter, param: &P, value: P::Plain) {
+    setter.begin_set_parameter(param);
+    setter.set_parameter(param, value);
+    setter.end_set_parameter(param);
+}
+
+/// An enum parameter as a boxed [`zerosize_ui::Switch`] of `choices`.
+pub fn enum_switch<T>(
+    ui: &mut Ui,
+    param: &EnumParam<T>,
+    setter: &ParamSetter,
+    choices: &[(T, &str)],
+    width: f32,
+) -> Response
+where
+    T: nih_plug::prelude::Enum + PartialEq + Copy + 'static,
+{
+    let value = param.value();
+    let mut i = choices.iter().position(|(v, _)| *v == value).unwrap_or(0);
+    let labels: Vec<&str> = choices.iter().map(|(_, l)| *l).collect();
+    let resp = ui.add(zerosize_ui::Switch::new(&mut i, &labels).size(width, metrics::ROW_H));
+    if resp.changed() {
+        set_param(setter, param, choices[i].0);
+    }
+    resp
+}
+
+/// Reads a percentage typed into a knob (`50`, `50 %`) back on the fine scale.
+#[must_use]
+pub fn read_percent(text: &str) -> Option<i32> {
+    let n: f32 = text.trim().trim_end_matches('%').trim().parse().ok()?;
+    Some((n * FINE as f32 / 100.0).round() as i32)
+}
+
+/// Centre of column `i` of `n` across the 1200 point content width.
+#[must_use]
+pub fn column(i: usize, n: usize) -> f32 {
+    40.0 + 1200.0 * (i as f32 + 0.5) / n as f32
+}
+
+/// The canvas point `(x, y)` of `ui`.
+#[must_use]
+pub fn point(ui: &Ui, x: f32, y: f32) -> egui::Pos2 {
+    ui.max_rect().min + vec2(x, y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_percentages_read_on_the_fine_scale() {
+        assert_eq!(read_percent("50"), Some(500));
+        assert_eq!(read_percent(" 12.5 % "), Some(125));
+        assert_eq!(read_percent("REC"), None);
+    }
+
+    #[test]
+    fn columns_split_the_content_width() {
+        assert!((column(0, 5) - 160.0).abs() < 1e-3);
+        assert!((column(4, 5) - 1120.0).abs() < 1e-3);
     }
 }

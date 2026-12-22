@@ -92,7 +92,6 @@ impl Editor {
         *shared.bank.write().unwrap() = bank;
 
         let egui = egui::Context::default();
-        theme::install_fonts(&egui);
         install_style(&egui);
         Self {
             egui,
@@ -112,7 +111,10 @@ impl Editor {
     /// Draws one frame with `events` and returns how many shapes it painted.
     fn frame(&mut self, events: Vec<Event>) -> usize {
         let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))),
+            screen_rect: Some(Rect::from_min_size(
+                Pos2::ZERO,
+                vec2(crate::EDITOR_SIZE.0 as f32, crate::EDITOR_SIZE.1 as f32),
+            )),
             events,
             ..RawInput::default()
         };
@@ -299,4 +301,62 @@ fn changing_the_zoom_saves_it_and_zooms_the_editor() {
     );
     ed.gui.set_scale(&egui, 500);
     assert_eq!(ed.params().state.read().unwrap().ui_scale, 200, "clamped");
+}
+
+impl Editor {
+    fn pointer(&mut self, pos: Pos2, pressed: Option<bool>) {
+        let mut events = vec![Event::PointerMoved(pos)];
+        if let Some(pressed) = pressed {
+            events.push(Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        self.frame(events);
+    }
+
+    fn click(&mut self, pos: Pos2) {
+        self.pointer(pos, None);
+        self.pointer(pos, Some(true));
+        self.pointer(pos, Some(false));
+    }
+}
+
+#[test]
+fn dragging_a_knob_is_one_host_gesture() {
+    let mut ed = Editor::new();
+    ed.frame(Vec::new());
+    // Function A's ring, second of the five knob columns.
+    let start = Pos2::new(400.0, 503.0);
+    ed.pointer(start, None);
+    ed.pointer(start, Some(true));
+    for i in 1..=6 {
+        ed.pointer(start - vec2(0.0, 10.0 * i as f32), None);
+    }
+    ed.pointer(start - vec2(0.0, 60.0), Some(false));
+    let knob = ed.params().knob_a.as_ptr();
+    let calls = ed.host.take();
+    assert_eq!(calls.first(), Some(&Call::Begin(knob)), "{calls:?}");
+    assert_eq!(calls.last(), Some(&Call::End(knob)), "{calls:?}");
+    assert_eq!(
+        calls.iter().filter(|c| matches!(c, Call::Begin(_))).count(),
+        1
+    );
+    let Some(Call::Set(_, v)) = calls.iter().rev().nth(1) else {
+        panic!("no value set: {calls:?}");
+    };
+    assert!(*v > 0.2, "dragged up by 60 points: {v}");
+}
+
+#[test]
+fn the_tab_bar_switches_pages() {
+    let mut ed = Editor::new();
+    ed.frame(Vec::new());
+    ed.click(Pos2::new(1210.0, 924.0));
+    assert_eq!(ed.gui.page, Page::Setup);
+    ed.click(Pos2::new(427.0, 924.0));
+    assert_eq!(ed.gui.page, Page::Bank);
+    assert_eq!(ed.host.take(), Vec::new());
 }

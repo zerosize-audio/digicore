@@ -20,7 +20,7 @@ use params::{CcTarget, DacParam, DigicoreParams, PADS, RandomMode, Resync, SyncM
 use shared::{AudioEnds, Shared};
 
 /// Logical editor size, in points.
-pub const EDITOR_SIZE: (u32, u32) = (1200, 800);
+pub const EDITOR_SIZE: (u32, u32) = (1280, 960);
 
 /// Credit line for the upstream firmware (MIT), shown in the editor and the About page.
 pub const CREDIT: &str =

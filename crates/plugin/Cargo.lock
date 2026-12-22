@@ -809,6 +809,7 @@ dependencies = [
  "rfd",
  "rtrb 0.3.6",
  "serde",
+ "zerosize-ui",
  "zstd",
 ]
 
@@ -3433,6 +3434,14 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "zerosize-ui"
+version = "0.1.0"
+source = "git+https://github.com/zerosize-audio/ui?rev=2928897915ebc9b3dc350ca97774f4d7bed4f5ba#2928897915ebc9b3dc350ca97774f4d7bed4f5ba"
+dependencies = [
+ "egui",
 ]
 
 [[package]]

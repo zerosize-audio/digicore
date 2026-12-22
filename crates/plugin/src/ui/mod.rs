@@ -13,8 +13,6 @@
 )]
 
 pub mod pages;
-pub mod theme;
-pub mod widgets;
 pub mod worker;
 
 use std::sync::atomic::Ordering;
@@ -23,11 +21,11 @@ use std::time::Duration;
 
 use nih_plug::prelude::*;
 use nih_plug_egui::create_egui_editor;
-use nih_plug_egui::egui::{self, Align2, Key, Stroke, pos2};
+use nih_plug_egui::egui::{self, Key};
+use zerosize_ui::{Chrome, Skin, Spread, TabBar};
 
 use crate::params::{CcTarget, DigicoreParams, PADS};
 use crate::shared::{CC_WRITE_BACK, NO_OVERRIDE, Shared};
-use theme::{ACCENT, ELEVATED, HAIRLINE, HAIRLINE_HI, INK, INK_SEC, VOID, font_mono};
 use worker::{Job, Worker};
 
 /// What the editor works with.
@@ -66,6 +64,12 @@ pub enum Page {
 
 impl Page {
     pub const ALL: [Page; 4] = [Page::Play, Page::Bank, Page::Sequence, Page::Setup];
+
+    /// Position in [`Page::ALL`].
+    #[must_use]
+    pub fn index(self) -> usize {
+        Page::ALL.iter().position(|p| *p == self).unwrap_or(0)
+    }
 
     #[must_use]
     pub fn title(self) -> &'static str {
@@ -154,7 +158,6 @@ pub fn create(ctx: EditorContext) -> Option<Box<dyn Editor>> {
         ctx.params.editor_state.clone(),
         Gui::new(ctx),
         |egui_ctx, gui| {
-            theme::install_fonts(egui_ctx);
             install_style(egui_ctx);
             let scale = gui.scale();
             gui.set_scale(egui_ctx, scale);
@@ -174,10 +177,13 @@ pub fn create(ctx: EditorContext) -> Option<Box<dyn Editor>> {
     )
 }
 
+/// The kit's fonts and Studio skin, and the editor's own options.
 fn install_style(ctx: &egui::Context) {
+    zerosize_ui::install(ctx, Skin::STUDIO);
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
     ctx.style_mut(|style| {
         use egui::{FontFamily, FontId, TextStyle};
+        // egui's own text (tooltips, text fields) in Geist Mono 12, as the kit's notes.
         style.text_styles = [
             (TextStyle::Small, FontId::new(10.0, FontFamily::Monospace)),
             (TextStyle::Body, FontId::new(12.0, FontFamily::Monospace)),
@@ -192,19 +198,8 @@ fn install_style(ctx: &egui::Context) {
             ),
         ]
         .into();
-        let v = &mut style.visuals;
-        *v = egui::Visuals::dark();
-        v.panel_fill = VOID;
-        v.window_fill = ELEVATED;
-        v.window_stroke = Stroke::new(1.0_f32, HAIRLINE_HI);
-        v.window_shadow = egui::epaint::Shadow::NONE;
-        v.popup_shadow = egui::epaint::Shadow::NONE;
-        v.extreme_bg_color = theme::CARD;
-        v.override_text_color = Some(INK);
-        v.selection.bg_fill = theme::with_alpha(ACCENT, 90);
-        v.selection.stroke = Stroke::new(1.0_f32, ACCENT);
-        v.text_cursor.stroke = Stroke::new(1.5_f32, ACCENT);
-        v.hyperlink_color = ACCENT;
+        style.visuals.window_shadow = egui::epaint::Shadow::NONE;
+        style.visuals.popup_shadow = egui::epaint::Shadow::NONE;
         style.interaction.tooltip_delay = 0.4;
     });
 }
@@ -222,13 +217,9 @@ fn update(ctx: &egui::Context, setter: &ParamSetter, gui: &mut Gui) {
 
     let mut mouse = 0;
     egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(VOID))
+        .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
-            let o = ui.max_rect().min.to_vec2();
-            ui.painter().line_segment(
-                [pos2(0.0, 56.0) + o, pos2(ui.max_rect().right(), 56.0 + o.y)],
-                Stroke::new(1.0_f32, HAIRLINE),
-            );
+            zerosize_ui::chrome_with(ui, Chrome::Rules, gui.page.index(), &mut []);
             match gui.page {
                 Page::Play => mouse = pages::play::show(ui, gui, setter, &snap),
                 Page::Bank => pages::bank::show(ui, gui, &snap),
@@ -320,50 +311,13 @@ fn keyboard(ctx: &egui::Context, gui: &mut Gui) {
 
 /// The page tabs along the bottom edge; the active one carries the accent dot.
 fn nav_bar(ui: &mut egui::Ui, gui: &mut Gui) {
-    let o = ui.max_rect().min.to_vec2();
-    let top = 756.0;
-    let p = ui.painter().clone();
-    p.line_segment(
-        [pos2(0.0, top) + o, pos2(ui.max_rect().right(), top + o.y)],
-        Stroke::new(1.0_f32, HAIRLINE),
-    );
-    let font = font_mono(15.0);
-    let widths: Vec<f32> = Page::ALL
-        .iter()
-        .map(|pg| widgets::text_width(&p, pg.title(), font.clone(), 4.0))
-        .collect();
-    let gap = (1120.0 - widths.iter().sum::<f32>()) / (Page::ALL.len() - 1) as f32;
-    let mut x = 40.0;
-    let cy = top + 22.0;
-    for (pg, w) in Page::ALL.iter().zip(widths) {
-        let rect = egui::Rect::from_min_size(pos2(x, top + 1.0) + o, egui::vec2(w, 43.0))
-            .expand2(egui::vec2(12.0, 0.0));
-        let resp = ui
-            .interact(
-                rect,
-                ui.id().with(("nav", pg.title())),
-                egui::Sense::click(),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        let on = *pg == gui.page;
-        let color = if on || resp.hovered() { INK } else { INK_SEC };
-        let r = widgets::text(
-            &p,
-            pos2(x, cy) + o,
-            Align2::LEFT_CENTER,
-            pg.title(),
-            font.clone(),
-            color,
-            4.0,
-        );
-        if on {
-            p.circle_filled(pos2(r.left() + 3.5, r.top() - 12.5), 3.5, ACCENT);
-        }
-        if resp.clicked() {
-            gui.page = *pg;
-        }
-        x += w + gap;
-    }
+    let rect = Chrome::Rules.tabbar(ui.max_rect());
+    let titles = Page::ALL.map(Page::title);
+    let mut tab = gui.page.index();
+    pages::at(ui, rect, |ui| {
+        ui.add(TabBar::new(&mut tab, &titles).spread(Spread::Edges));
+    });
+    gui.page = Page::ALL[tab];
 }
 
 #[cfg(test)]
@@ -376,8 +330,8 @@ mod tests {
     #[test]
     fn scaled_sizes_follow_the_zoom() {
         assert_eq!(scaled_size(100), crate::EDITOR_SIZE);
-        assert_eq!(scaled_size(150), (1800, 1200));
-        assert_eq!(scaled_size(75), (900, 600));
+        assert_eq!(scaled_size(150), (1920, 1440));
+        assert_eq!(scaled_size(75), (960, 720));
     }
 
     #[test]
