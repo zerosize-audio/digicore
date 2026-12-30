@@ -325,7 +325,7 @@ fn knobs(ui: &mut Ui, gui: &Gui, setter: &ParamSetter, snap: &UiSnapshot) {
                     setter,
                     param,
                     &resp,
-                    (v != before).then(|| v as f32 / FINE as f32),
+                    (v != before).then_some(v as f32 / FINE as f32),
                 );
             });
         });
@@ -356,7 +356,7 @@ fn knobs(ui: &mut Ui, gui: &Gui, setter: &ParamSetter, snap: &UiSnapshot) {
                 setter,
                 param,
                 &resp,
-                (v != before).then(|| v as f32 / FINE as f32),
+                (v != before).then_some(v as f32 / FINE as f32),
             );
             ui.add_space(6.0);
             let mut dac = usize::from(params.dac.value() == DacParam::Clean);
@@ -421,7 +421,7 @@ fn knobs(ui: &mut Ui, gui: &Gui, setter: &ParamSetter, snap: &UiSnapshot) {
                 setter,
                 param,
                 &resp,
-                (v != before).then(|| v as f32 / FINE as f32),
+                (v != before).then_some(v as f32 / FINE as f32),
             );
             ui.add_space(6.0);
             let level = zerosize_ui::meter_ballistics(ui, "out-meter", snap.output_peak);
