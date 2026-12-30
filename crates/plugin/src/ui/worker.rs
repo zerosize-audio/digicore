@@ -11,6 +11,10 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use digicore_bank::{Bank, CAPACITY_BYTES, MAX_SAMPLES, Sample};
+#[cfg(not(target_os = "macos"))]
+use rfd::FileDialog;
+#[cfg(target_os = "macos")]
+use zerosize_dialog::FileDialog;
 
 use crate::params::DigicoreParams;
 use crate::shared::{Command, Shared};
@@ -106,8 +110,8 @@ fn run(params: &DigicoreParams, shared: &Shared, rx: &Receiver<Job>) {
     }
 }
 
-fn bank_dialog() -> rfd::FileDialog {
-    rfd::FileDialog::new()
+fn bank_dialog() -> FileDialog {
+    FileDialog::new()
         .add_filter("digicore bank", &["dcbank"])
         .add_filter("Hardware bank", &["bin"])
 }
@@ -141,7 +145,7 @@ fn file_name(path: &Path) -> String {
 }
 
 fn import(shared: &Shared) -> bool {
-    let Some(paths) = rfd::FileDialog::new()
+    let Some(paths) = FileDialog::new()
         .set_title("Import audio")
         .add_filter("Audio", &AUDIO_EXTENSIONS)
         .pick_files()
@@ -181,7 +185,7 @@ fn import_paths(shared: &Shared, paths: &[PathBuf]) -> bool {
 }
 
 fn replace(shared: &Shared, index: usize) -> Result<bool, String> {
-    let Some(path) = rfd::FileDialog::new()
+    let Some(path) = FileDialog::new()
         .set_title("Replace sample")
         .add_filter("Audio", &AUDIO_EXTENSIONS)
         .pick_file()
@@ -255,7 +259,7 @@ fn write_out(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn save(shared: &Shared) -> Result<bool, String> {
-    let Some(path) = rfd::FileDialog::new()
+    let Some(path) = FileDialog::new()
         .set_title("Save bank")
         .add_filter("digicore bank", &["dcbank"])
         .set_file_name(suggested_name(shared, "dcbank"))
@@ -280,7 +284,7 @@ fn save_to(shared: &Shared, path: &Path) -> Result<bool, String> {
 }
 
 fn export(shared: &Shared) -> Result<bool, String> {
-    let Some(path) = rfd::FileDialog::new()
+    let Some(path) = FileDialog::new()
         .set_title("Export hardware bank")
         .add_filter("Hardware bank", &["bin"])
         .set_file_name(suggested_name(shared, "bin"))

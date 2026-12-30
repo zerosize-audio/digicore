@@ -27,6 +27,9 @@ Search for "Patched for digicore" to find them.
   restores it instead of clearing it. `Drop` restores it too if its own context is still current.
 - `baseview/src/macos/window.rs`, `view.rs`: closing the window from the host now sends
   `WindowEvent::WillClose` before teardown (before, only the close button did).
+- `baseview/src/macos/window.rs`: a window event that arrives while the handler is borrowed waits until
+  that borrow ends, and a frame that arrives then is skipped. Both panicked, which ended the host: when
+  something runs the run loop inside a frame, a file dialog opens there and takes the focus.
 - `baseview/src/gl/x11.rs`, `win.rs`: an sRGB-capable OpenGL framebuffer is preferred, not required.
   Where there is none (Xvfb, remote X, some VMs), baseview panicked on Linux, which takes the host
   down, and on Windows went on with an invalid pixel format. Nothing turns on sRGB output, so the

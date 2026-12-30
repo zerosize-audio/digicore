@@ -392,10 +392,16 @@ impl WindowState {
     }
 
     /// Trigger the event immediately and return the event status.
-    /// Will panic if `window_handler` is already borrowed (see `trigger_deferrable_event`).
+    ///
+    /// Patched for digicore, as in eight-rs and VXT: if `window_handler` is already borrowed, the event waits
+    /// until that borrow ends, and the status is `Ignored`. This panicked, and the panic ended the host. It
+    /// happens when a run loop runs inside `on_frame` or `on_event` and a file dialog takes the focus.
     pub(super) fn trigger_event(&self, event: Event) -> EventStatus {
         let mut window = crate::Window::new(Window { inner: &self.window_inner });
-        let mut window_handler = self.window_handler.borrow_mut();
+        let Ok(mut window_handler) = self.window_handler.try_borrow_mut() else {
+            self.deferred_events.borrow_mut().push_back(event);
+            return EventStatus::Ignored;
+        };
         let status = window_handler.on_event(&mut window, event);
         self.send_deferred_events(window_handler.as_mut());
         status
@@ -414,9 +420,12 @@ impl WindowState {
         }
     }
 
+    /// Patched for digicore, as in eight-rs and VXT: skips the frame if `window_handler` is already borrowed.
     pub(super) fn trigger_frame(&self) {
         let mut window = crate::Window::new(Window { inner: &self.window_inner });
-        let mut window_handler = self.window_handler.borrow_mut();
+        let Ok(mut window_handler) = self.window_handler.try_borrow_mut() else {
+            return;
+        };
         window_handler.on_frame(&mut window);
         self.send_deferred_events(window_handler.as_mut());
     }

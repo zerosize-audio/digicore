@@ -36,10 +36,14 @@ zerosize-ui = { git = "https://github.com/zerosize-audio/ui", rev = "2928897915e
 # The bank saved with the project: zstd-compressed, base64.
 zstd = "0.14.5"
 base64 = "0.23.1"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
 # File dialogs. On Linux the XDG desktop portal (D-Bus), no GTK.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# rfd's file dialogs, without the ways they can take the host down on macOS.
+zerosize-dialog = { git = "https://github.com/zerosize-audio/ui", rev = "30f02211a15aecdfe0c393cf6c44730598fdbfe5" }
 # Exports the Audio Unit (v2) factory that wraps the CLAP entry point nih-plug exports.
 clap-wrapper = { version = "0.3.1", default-features = false, features = ["auv2", "parallel"] }
 
