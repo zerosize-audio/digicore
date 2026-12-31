@@ -40,11 +40,19 @@ Search for "Patched for digicore" to find them.
   call fails, and the editor thread panicked.
 - `baseview/src/gl/macos.rs`: a hardware OpenGL renderer is preferred, not required, so the editor
   opens on Macs without one (virtual machines, CI runners) with Apple's software renderer.
-- `egui-baseview/src/window.rs`: on `WillClose`, destroys the renderer; also keeps the pointer while a
-  drag leaves the window.
+- `egui-baseview/src/window.rs`: on `WillClose`, destroys the renderer. A text field that just took
+  focus takes the keyboard on macOS and Linux. The pointer is kept unzoomed, and kept after it leaves
+  the window, so that a button released outside is still reported (the UI kit holds `PointerGone` back
+  while a button is held).
 - `egui-baseview/src/renderer/opengl/renderer.rs`: `Renderer::destroy` deletes the painter's GL objects
   in the window's own context, then restores the previous one.
   Drawing and `destroy` are skipped when that context can't be made current (the window is gone).
+- `baseview/src/x11/window.rs`: `focus` and `has_focus` use the UI kit's `zerosize-x11` (branch `main`
+  of [zerosize-audio/ui](https://github.com/zerosize-audio/ui), pinned by `../Cargo.lock`). Upstream
+  left both unimplemented, so opening a text field on Linux panicked.
+- `baseview/src/x11/keyboard.rs`: Alt, Num Lock and Meta are read from the X modifier masks (`MOD1`,
+  `MOD2`, `MOD4`). Upstream read mouse button masks, so on Linux every release of the left button came
+  with Alt held, and a double-click on a number field did not open it.
 - `nih_plug_egui/src/lib.rs`: `EguiState::set_requested_size` is public, so the editor can ask the host
   for a new window size when the UI scale changes.
 - `nih_plug_egui/Cargo.toml`: depends on `egui-baseview` without default features, so egui's bundled
@@ -64,3 +72,19 @@ Search for "Patched for digicore" to find them.
     state it now passes on any that no render has delivered yet, so a project saved while its track
     is not rendering keeps them. After loading state it reports the plugin's values to the host at
     once.
+  - a resize request is answered with `true` once the view has its new size (`detail/auv2/auv2_shared.mm`).
+    Upstream answered `false`, so the editor could not be resized in an AU host.
+
+## egui 0.37
+
+`egui-baseview` and `nih_plug_egui` are ported from egui 0.31 to 0.37:
+
+- egui learns the modifier keys from `ModifiersChanged` events, which the window sends. It forgets them
+  when the window loses focus, and so does the window. Cmd is the command key on macOS for mouse events
+  too (it was Ctrl there).
+- A frame is run with `Context::run_ui`, which repeats a discarded pass itself; the update callback
+  takes `&mut egui::Ui`.
+- `ViewportCommand::InnerSize` is in zoomed points, as egui counts it, and is scaled by the zoom factor.
+  Only the frame's last one resizes the window.
+- A frame with texture changes is painted even if no repaint is due, so that they are not lost.
+- `egui-baseview`'s `wgpu` renderer and its examples are not built here and were not ported.

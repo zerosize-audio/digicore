@@ -321,12 +321,15 @@ impl<'a> Window<'a> {
         self.inner.close_requested.set(true);
     }
 
+    /// Patched for digicore: whether this window has the keyboard.
     pub fn has_focus(&mut self) -> bool {
-        unimplemented!()
+        zerosize_x11::has_focus(self.inner.window_id)
     }
 
+    /// Patched for digicore: takes the keyboard for a text field (upstream panicked).
     pub fn focus(&mut self) {
-        unimplemented!()
+        // A refusal (the window is gone or not shown yet) leaves the keyboard where it is.
+        let _ = zerosize_x11::focus(self.inner.window_id);
     }
 
     pub fn resize(&mut self, size: Size) {

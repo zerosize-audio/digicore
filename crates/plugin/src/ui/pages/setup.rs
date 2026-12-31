@@ -12,7 +12,7 @@ use crate::params::{
     CcTarget, DEFAULT_CC_MAP, DEFAULT_PAD_NOTES, DacParam, PADS, RandomMode, Resync, SyncMode,
     WhenStopped,
 };
-use crate::ui::{Gui, UI_SCALES};
+use crate::ui::{Gui, UI_SCALES, scaled_size};
 
 /// Repository of the plugin.
 pub const REPO_URL: &str = "https://github.com/zerosize-audio/digicore";
@@ -183,23 +183,21 @@ fn engine(ui: &mut Ui, gui: &Gui, setter: &ParamSetter) {
 
 fn display(ui: &mut Ui, gui: &mut Gui) {
     ui.add(Label::section("DISPLAY"));
-    let scale = gui
-        .ctx
-        .params
-        .state
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .ui_scale;
+    let window = gui.ctx.params.editor_state.size();
     let labels: Vec<String> = UI_SCALES.iter().map(ToString::to_string).collect();
-    let mut current = UI_SCALES.iter().position(|&s| s == scale).unwrap_or(1);
+    // The step the window has now; none is marked at a size in between.
+    let mut current = UI_SCALES
+        .iter()
+        .position(|&s| scaled_size(s) == window)
+        .unwrap_or(UI_SCALES.len());
     let w = control_width(ui, LABEL_W);
     let changed = settings_row(ui, "UI SCALE", LABEL_W, |ui| {
         ui.add(Switch::new(&mut current, &labels).size(w, zerosize_ui::metrics::ROW_H))
-            .on_hover_text("Editor size, percent")
+            .on_hover_text("Editor size, percent; or drag the bottom-right corner")
             .changed()
     });
     if changed {
-        gui.set_scale(ui.ctx(), UI_SCALES[current]);
+        gui.set_scale(UI_SCALES[current]);
     }
 }
 

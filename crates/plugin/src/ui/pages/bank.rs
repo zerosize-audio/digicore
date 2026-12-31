@@ -223,7 +223,7 @@ fn top_bar(ui: &mut Ui, gui: &mut Gui, bank: &Bank, busy: bool) {
     }
     let used = bank.audio_bytes();
     let frac = used as f32 / CAPACITY_BYTES as f32;
-    let menu = Id::new("bank-file-menu");
+    let menu = Id::unique("bank-file-menu");
     let file = header(ui, |ui| {
         ui.add(Readout::new("BANK", &name));
         ui.add(Readout::new(

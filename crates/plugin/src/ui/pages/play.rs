@@ -112,11 +112,11 @@ fn top_bar(ui: &mut Ui, gui: &mut Gui, setter: &ParamSetter, snap: &UiSnapshot) 
             Skin::current(ui.ctx()).ink,
             if snap.beat_led { 255 } else { 0 },
         );
-        ui.interact(beat, ui.id().with("beat-led"), Sense::hover())
+        ui.interact(beat, ui.scope_id().with("beat-led"), Sense::hover())
             .on_hover_text("Beat");
         let (rgb, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
         zerosize_ui::led_rgb(ui.painter(), rgb.center(), 4.0, snap.rgb);
-        ui.interact(rgb, ui.id().with("rgb-led"), Sense::hover())
+        ui.interact(rgb, ui.scope_id().with("rgb-led"), Sense::hover())
             .on_hover_text("RGB LED: knob A red, knob B blue");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             nav_switch(ui, "BANK", false)

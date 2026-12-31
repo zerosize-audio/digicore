@@ -22,6 +22,7 @@ use std::time::Duration;
 use nih_plug::prelude::*;
 use nih_plug_egui::create_egui_editor;
 use nih_plug_egui::egui::{self, Key};
+use zerosize_ui::window::{self, ScaleLimits};
 use zerosize_ui::{Chrome, Skin, Spread, TabBar};
 
 use crate::params::{CcTarget, DigicoreParams, PADS};
@@ -35,8 +36,14 @@ pub struct EditorContext {
     pub shared: Arc<Shared>,
 }
 
-/// Editor zoom steps, percent.
+/// The sizes of the SETUP page's menu, percent of [`crate::EDITOR_SIZE`].
 pub const UI_SCALES: [u16; 6] = [75, 100, 125, 150, 175, 200];
+
+/// The range of the window's scale, the ends of [`UI_SCALES`].
+pub const SCALE_LIMITS: ScaleLimits = ScaleLimits {
+    min: 0.75,
+    max: 2.0,
+};
 
 /// Letter keys for pads 1-8 (the digits 1-8 work too).
 pub const PAD_LETTERS: [char; PADS] = ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K'];
@@ -91,6 +98,9 @@ pub struct Gui {
     /// Pads held with the computer keyboard.
     pub key_pads: u8,
     pub bank: pages::bank::BankUi,
+    /// The resize grip was let go or double-clicked: save the window's scale next frame, once the
+    /// host has answered.
+    settled: bool,
     worker: Option<Worker>,
 }
 
@@ -103,6 +113,7 @@ impl Gui {
             mouse_pads: 0,
             key_pads: 0,
             bank: pages::bank::BankUi::default(),
+            settled: false,
             worker: None,
         }
     }
@@ -114,20 +125,42 @@ impl Gui {
             .get_or_insert_with(|| Worker::spawn(params, shared))
     }
 
-    /// Sets the editor zoom (percent) and asks the host for the matching window size.
-    pub fn set_scale(&mut self, ctx: &egui::Context, percent: u16) {
+    /// Saves a size picked in the menu (percent) and asks the host for it.
+    pub fn set_scale(&mut self, percent: u16) {
         let percent = percent.clamp(75, 200);
+        self.save_scale(percent);
+        self.request_size(scaled_size(percent));
+    }
+
+    /// As the editor opens: asks for the size of the saved scale. A window the grip left at a
+    /// scale that rounds to it stays as it is.
+    fn restore_scale(&mut self) {
+        self.settled = false;
+        let saved = self.scale();
+        let window = self.ctx.params.editor_state.size();
+        if SCALE_LIMITS
+            .scale_of(window, crate::EDITOR_SIZE)
+            .map(percent_of)
+            != Some(saved)
+        {
+            self.request_size(scaled_size(saved));
+        }
+    }
+
+    /// Asks once: a host that refuses is not asked again until the user asks for another size.
+    fn request_size(&self, size: (u32, u32)) {
+        if self.ctx.params.editor_state.size() != size {
+            self.ctx.params.editor_state.set_requested_size(size);
+        }
+    }
+
+    fn save_scale(&self, percent: u16) {
         self.ctx
             .params
             .state
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .ui_scale = percent;
-        ctx.set_zoom_factor(f32::from(percent) / 100.0);
-        let size = scaled_size(percent);
-        if self.ctx.params.editor_state.size() != size {
-            self.ctx.params.editor_state.set_requested_size(size);
-        }
     }
 
     fn scale(&self) -> u16 {
@@ -141,14 +174,14 @@ impl Gui {
     }
 }
 
-/// Window size in logical points for a zoom in percent.
+fn percent_of(scale: f32) -> u16 {
+    (scale * 100.0).round() as u16
+}
+
+/// Window size in logical points for a scale in percent.
 #[must_use]
 pub fn scaled_size(percent: u16) -> (u32, u32) {
-    let s = u32::from(percent);
-    (
-        crate::EDITOR_SIZE.0 * s / 100,
-        crate::EDITOR_SIZE.1 * s / 100,
-    )
+    SCALE_LIMITS.scaled_size(crate::EDITOR_SIZE, f32::from(percent) / 100.0)
 }
 
 /// Builds the editor.
@@ -159,8 +192,7 @@ pub fn create(ctx: EditorContext) -> Option<Box<dyn Editor>> {
         Gui::new(ctx),
         |egui_ctx, gui| {
             install_style(egui_ctx);
-            let scale = gui.scale();
-            gui.set_scale(egui_ctx, scale);
+            gui.restore_scale();
             if gui
                 .ctx
                 .shared
@@ -180,8 +212,7 @@ pub fn create(ctx: EditorContext) -> Option<Box<dyn Editor>> {
 /// The kit's fonts and Studio skin, and the editor's own options.
 fn install_style(ctx: &egui::Context) {
     zerosize_ui::install(ctx, Skin::STUDIO);
-    ctx.options_mut(|o| o.zoom_with_keyboard = false);
-    ctx.style_mut(|style| {
+    ctx.global_style_mut(|style| {
         use egui::{FontFamily, FontId, TextStyle};
         // egui's own text (tooltips, text fields) in Geist Mono 12, as the kit's notes.
         style.text_styles = [
@@ -204,21 +235,28 @@ fn install_style(ctx: &egui::Context) {
     });
 }
 
-fn update(ctx: &egui::Context, setter: &ParamSetter, gui: &mut Gui) {
+fn update(ui: &mut egui::Ui, setter: &ParamSetter, gui: &mut Gui) {
+    let ctx = ui.ctx().clone();
+    let state = gui.ctx.params.editor_state.clone();
+    // First in every pass: the zoom follows the window.
+    window::apply_zoom_within(&ctx, state.size(), crate::EDITOR_SIZE, SCALE_LIMITS);
+    // The first pass of a frame, so the host has answered the grip's last request. What the
+    // window has is saved: a host may have refused what the grip asked for.
+    if ctx.current_pass_index() == 0 && std::mem::take(&mut gui.settled) {
+        let scale = SCALE_LIMITS.current_scale(state.size(), crate::EDITOR_SIZE);
+        gui.save_scale(percent_of(scale));
+    }
+
     let shared = gui.ctx.shared.clone();
     let snap = shared.snapshot();
-    let scale = f32::from(gui.scale()) / 100.0;
-    if (ctx.zoom_factor() - scale).abs() > f32::EPSILON {
-        ctx.set_zoom_factor(scale);
-    }
     apply_learned(gui);
     follow_cc(gui, setter);
-    keyboard(ctx, gui);
+    keyboard(&ctx, gui);
 
     let mut mouse = 0;
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             zerosize_ui::chrome_with(ui, Chrome::Rules, gui.page.index(), &mut []);
             match gui.page {
                 Page::Play => mouse = pages::play::show(ui, gui, setter, &snap),
@@ -227,6 +265,13 @@ fn update(ctx: &egui::Context, setter: &ParamSetter, gui: &mut Gui) {
                 Page::Setup => pages::setup::show(ui, gui, setter),
             }
             nav_bar(ui, gui);
+            // Last, so that it is on top.
+            let grip =
+                window::resize_grip_within(ui, state.size(), crate::EDITOR_SIZE, 1.0, SCALE_LIMITS);
+            if let Some(size) = grip.request {
+                state.set_requested_size(size);
+            }
+            gui.settled |= grip.settled.is_some();
         });
 
     gui.mouse_pads = mouse;
@@ -293,7 +338,7 @@ fn apply_learned(gui: &Gui) {
 
 /// Computer-keyboard pads, unless a text field has the keyboard.
 fn keyboard(ctx: &egui::Context, gui: &mut Gui) {
-    if ctx.wants_keyboard_input() {
+    if ctx.egui_wants_keyboard_input() {
         gui.key_pads = 0;
         return;
     }
