@@ -5,7 +5,12 @@ use std::sync::Mutex;
 
 use digicore_machine::{Machine, SyncOptions, Transport};
 use nih_plug::params::internals::ParamPtr;
-use nih_plug_egui::egui::{Event, Modifiers, Pos2, RawInput, Rect, vec2};
+use nih_plug::params::persist::PersistentField;
+use nih_plug_egui::EguiState;
+use nih_plug_egui::egui::{
+    Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2, ViewportId, ViewportInfo, vec2,
+};
+use zerosize_ui::window::GRIP;
 
 use super::*;
 use crate::shared::CC_WRITE_BACK;
@@ -62,6 +67,19 @@ impl GuiContext for Recorder {
     }
 }
 
+fn resize(state: &Arc<EguiState>, (w, h): (u32, u32)) {
+    state.set(Arc::into_inner(EguiState::from_size(w, h)).expect("unshared"));
+}
+
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
 /// An editor with a playing factory bank behind it, as the audio thread would leave it.
 struct Editor {
     egui: egui::Context,
@@ -108,23 +126,80 @@ impl Editor {
         &self.gui.ctx.shared
     }
 
-    /// Draws one frame with `events` and returns how many shapes it painted.
-    fn frame(&mut self, events: Vec<Event>) -> usize {
+    /// The window's size, in logical points.
+    fn window(&self) -> (u32, u32) {
+        self.params().editor_state.size()
+    }
+
+    /// What the host does when it accepts a size.
+    fn resize(&self, (w, h): (u32, u32)) {
+        resize(&self.params().editor_state, (w, h));
+    }
+
+    /// The size the editor has asked for, or the window's if it has not.
+    fn asked(&self) -> (u32, u32) {
+        create_egui_editor(
+            self.params().editor_state.clone(),
+            (),
+            |_, ()| {},
+            |_, _, ()| {},
+        )
+        .unwrap()
+        .size()
+    }
+
+    /// Draws one frame as `egui-baseview` runs it, on a display of `native` pixels per point: the
+    /// screen is given once, from the window as it is. A size in `answer` is what the host has
+    /// just agreed to, applied inside the first pass as `nih_plug_egui` does.
+    fn run(
+        &mut self,
+        native: f32,
+        mut answer: Option<(u32, u32)>,
+        events: Vec<Event>,
+    ) -> egui::FullOutput {
+        let (w, h) = self.window();
+        let screen = vec2(w as f32, h as f32) / self.egui.zoom_factor();
+        let viewport = ViewportInfo {
+            native_pixels_per_point: Some(native),
+            ..ViewportInfo::default()
+        };
         let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(
-                Pos2::ZERO,
-                vec2(crate::EDITOR_SIZE.0 as f32, crate::EDITOR_SIZE.1 as f32),
-            )),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
+            viewports: std::iter::once((ViewportId::ROOT, viewport)).collect(),
             events,
             ..RawInput::default()
         };
         let setter = ParamSetter::new(&self.host);
         let gui = &mut self.gui;
-        let output = self.egui.run(input, |ctx| update(ctx, &setter, gui));
+        let mut output = self.egui.run_ui(input, |ui| {
+            if let Some(size) = answer.take() {
+                resize(&gui.ctx.params.editor_state, size);
+            }
+            update(ui, &setter, gui);
+        });
+        output.textures_delta.clear();
+        output
+    }
+
+    /// Draws one frame with `events` and returns how many shapes it painted.
+    fn frame(&mut self, events: Vec<Event>) -> usize {
+        let output = self.run(1.0, None, events);
         let shapes = output.shapes.len();
         let meshes = self.egui.tessellate(output.shapes, output.pixels_per_point);
         assert!(!meshes.is_empty());
         shapes
+    }
+
+    /// A frame after which the host agrees to whatever size was asked for.
+    fn hosted(&mut self, events: Vec<Event>) {
+        self.frame(events);
+        let asked = self.asked();
+        self.resize(asked);
+    }
+
+    /// A position given in window points, in the egui points the window would send.
+    fn at(&self, x: f32, y: f32) -> Pos2 {
+        Pos2::new(x, y) / self.egui.zoom_factor()
     }
 
     fn key(&mut self, key: Key, pressed: bool) {
@@ -147,7 +222,7 @@ impl Editor {
 fn every_page_draws_at_every_zoom() {
     for scale in UI_SCALES {
         let mut ed = Editor::new();
-        ed.params().state.write().unwrap().ui_scale = scale;
+        ed.resize(scaled_size(scale));
         for page in Page::ALL {
             ed.gui.page = page;
             for _ in 0..3 {
@@ -157,7 +232,7 @@ fn every_page_draws_at_every_zoom() {
         }
         assert!(
             (ed.egui.zoom_factor() - f32::from(scale) / 100.0).abs() < 1e-6,
-            "zoom follows the saved scale"
+            "zoom follows the window"
         );
     }
 }
@@ -288,19 +363,174 @@ fn a_finished_midi_learn_is_saved_to_the_cc_map() {
 }
 
 #[test]
-fn changing_the_zoom_saves_it_and_zooms_the_editor() {
+fn a_size_from_the_menu_is_saved_and_asked_for() {
     let mut ed = Editor::new();
     ed.frame(Vec::new());
-    let egui = ed.egui.clone();
-    ed.gui.set_scale(&egui, 150);
+    ed.gui.set_scale(150);
     assert_eq!(ed.params().state.read().unwrap().ui_scale, 150);
-    ed.frame(Vec::new());
-    assert!(
-        (ed.egui.zoom_factor() - 1.5).abs() < 1e-6,
-        "applied from the next frame"
-    );
-    ed.gui.set_scale(&egui, 500);
+    assert_eq!(ed.asked(), (1920, 1440));
+    let asked = ed.asked();
+    ed.run(1.0, Some(asked), Vec::new());
+    assert!((ed.egui.zoom_factor() - 1.5).abs() < 1e-6);
+    ed.gui.set_scale(500);
     assert_eq!(ed.params().state.read().unwrap().ui_scale, 200, "clamped");
+}
+
+#[test]
+fn a_saved_project_opens_at_its_scale() {
+    let mut ed = Editor::new();
+    ed.params().state.write().unwrap().ui_scale = 150;
+    ed.gui.restore_scale();
+    assert_eq!(ed.asked(), (1920, 1440));
+
+    // A size the grip left, saved as the nearest whole percent, stays as it is.
+    ed.params().state.write().unwrap().ui_scale = 113;
+    ed.resize((1446, 1085));
+    // Clears the earlier request, as `nih_plug_egui` does once the host has answered.
+    ed.params().editor_state.set_requested_size((1446, 1085));
+    ed.gui.restore_scale();
+    assert_eq!(ed.asked(), (1446, 1085));
+}
+
+#[test]
+fn a_host_that_refuses_a_size_is_not_asked_every_frame() {
+    let mut ed = Editor::new();
+    ed.params().state.write().unwrap().ui_scale = 200;
+    ed.gui.restore_scale();
+    assert_eq!(ed.asked(), (2560, 1920));
+    // Refused: `nih_plug_egui` drops the request and the window stays.
+    ed.params().editor_state.set_requested_size((1280, 960));
+    for page in Page::ALL {
+        ed.gui.page = page;
+        for _ in 0..3 {
+            ed.frame(Vec::new());
+            assert_eq!(ed.asked(), (1280, 960));
+        }
+    }
+    assert!(
+        (ed.egui.zoom_factor() - 1.0).abs() < 1e-6,
+        "fills the window it has"
+    );
+}
+
+#[test]
+fn a_resize_inside_a_frame_is_laid_out_for_the_new_window_in_that_frame() {
+    let design = vec2(crate::EDITOR_SIZE.0 as f32, crate::EDITOR_SIZE.1 as f32);
+    for native in [1.0_f32, 2.0] {
+        let mut ed = Editor::new();
+        ed.run(native, None, Vec::new());
+        // Up, further up, down below the start, the ends of the range, and back.
+        for scale in [100, 125, 175, 90, 75, 200, 100] {
+            let size = scaled_size(scale);
+            let output = ed.run(native, Some(size), Vec::new());
+            let laid_out = ed.egui.content_rect().size();
+            let pixels = vec2(size.0 as f32, size.1 as f32) * native;
+            assert!(
+                (laid_out - design).length() < 0.1,
+                "{native}x {scale}%: {laid_out:?} points"
+            );
+            assert!(
+                (laid_out * output.pixels_per_point - pixels).length() < 0.5,
+                "{native}x {scale}%"
+            );
+            // A size the window is told to be is the one it has, so it cannot grow by itself.
+            for command in &output.viewport_output[&ViewportId::ROOT].commands {
+                if let egui::ViewportCommand::InnerSize(s) = command {
+                    let asked = *s * ed.egui.zoom_factor();
+                    assert!((asked - vec2(size.0 as f32, size.1 as f32)).length() < 0.1);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_grip_drags_past_the_window_and_the_release_outside_saves_the_scale() {
+    let mut ed = Editor::new();
+    ed.hosted(Vec::new());
+    ed.hosted(Vec::new());
+    let start = ed.at(1276.0, 956.0);
+    ed.hosted(vec![Event::PointerMoved(start)]);
+    ed.hosted(vec![button(start, true)]);
+    // Outward, past the window's edge, which macOS reports even with the button held.
+    for (x, y) in [(1400.0, 1050.0), (1600.0, 1200.0)] {
+        let to = ed.at(x, y);
+        ed.hosted(vec![Event::PointerGone, Event::PointerMoved(to)]);
+        assert!(ed.egui.input(|i| i.pointer.primary_down()));
+    }
+    assert_eq!(
+        ed.window(),
+        (1605, 1204),
+        "the corner keeps 4 points from the pointer"
+    );
+    assert_eq!(ed.params().state.read().unwrap().ui_scale, 100, "not yet");
+    // Released far outside: the drag ends there.
+    let out = ed.at(3000.0, 2000.0);
+    ed.hosted(vec![Event::PointerGone]);
+    ed.hosted(vec![button(out, false)]);
+    ed.hosted(Vec::new());
+    assert!(!ed.egui.input(|i| i.pointer.any_down()));
+    assert_eq!(ed.params().state.read().unwrap().ui_scale, 125);
+    let settled = ed.window();
+    let away = ed.at(400.0, 300.0);
+    ed.hosted(vec![Event::PointerMoved(away)]);
+    assert_eq!(ed.window(), settled, "the drag had ended");
+}
+
+#[test]
+fn the_grip_stops_at_the_limits_and_a_double_click_restores_the_size() {
+    let mut ed = Editor::new();
+    ed.hosted(Vec::new());
+    ed.hosted(Vec::new());
+    for (to, size) in [((4000.0, 3000.0), (2560, 1920)), ((10.0, 10.0), (960, 720))] {
+        let corner = {
+            let (w, h) = ed.window();
+            ed.at(w as f32 - 4.0, h as f32 - 4.0)
+        };
+        ed.hosted(vec![Event::PointerMoved(corner)]);
+        ed.hosted(vec![button(corner, true)]);
+        let to = ed.at(to.0, to.1);
+        ed.hosted(vec![Event::PointerMoved(to)]);
+        let to = ed.egui.pointer_latest_pos().unwrap();
+        ed.hosted(vec![button(to, false)]);
+        ed.hosted(Vec::new());
+        assert_eq!(ed.window(), size);
+    }
+    assert_eq!(ed.params().state.read().unwrap().ui_scale, 75);
+    let corner = ed.at(956.0, 716.0);
+    ed.hosted(vec![Event::PointerMoved(corner)]);
+    ed.hosted(vec![
+        button(corner, true),
+        button(corner, false),
+        button(corner, true),
+        button(corner, false),
+    ]);
+    ed.hosted(Vec::new());
+    assert_eq!(ed.window(), crate::EDITOR_SIZE);
+    assert_eq!(ed.params().state.read().unwrap().ui_scale, 100);
+}
+
+/// Nothing is painted where the grip is, but the page's backdrop and the grip's own hairlines.
+#[test]
+fn the_grip_covers_nothing() {
+    let size = vec2(crate::EDITOR_SIZE.0 as f32, crate::EDITOR_SIZE.1 as f32);
+    let corner = size.to_pos2();
+    let grip = Rect::from_min_max(corner - Vec2::splat(GRIP), corner);
+    for page in Page::ALL {
+        let mut ed = Editor::new();
+        ed.gui.page = page;
+        ed.frame(Vec::new());
+        let output = ed.run(1.0, None, Vec::new());
+        let inside: Vec<_> = output
+            .shapes
+            .iter()
+            .filter(|s| {
+                let r = s.shape.visual_bounding_rect().intersect(s.clip_rect);
+                r.intersects(grip) && !(r.width() >= size.x && r.height() >= size.y)
+            })
+            .collect();
+        assert_eq!(inside.len(), 3, "{}: {inside:?}", page.title());
+    }
 }
 
 impl Editor {

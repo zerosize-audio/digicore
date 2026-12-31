@@ -31,8 +31,8 @@ nih_plug = { git = "https://github.com/robbert-vdh/nih-plug", rev = "de421011f41
 # Without egui's bundled fonts: the editor ships Geist only, from zerosize-ui (see
 # THIRD_PARTY_NOTICES.md).
 nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683", default-features = false, features = ["opengl"] }
-# The Zerosize Audio control kit the editor is drawn with (MIT OR Apache-2.0), pinned to a commit.
-zerosize-ui = { git = "https://github.com/zerosize-audio/ui", rev = "2928897915ebc9b3dc350ca97774f4d7bed4f5ba" }
+# The Zerosize Audio control kit the editor is drawn with (MIT OR Apache-2.0); Cargo.lock pins the commit.
+zerosize-ui = { git = "https://github.com/zerosize-audio/ui.git", branch = "main" }
 # The bank saved with the project: zstd-compressed, base64.
 zstd = "0.14.5"
 base64 = "0.23.1"
@@ -43,7 +43,7 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # rfd's file dialogs, without the ways they can take the host down on macOS.
-zerosize-dialog = { git = "https://github.com/zerosize-audio/ui", rev = "30f02211a15aecdfe0c393cf6c44730598fdbfe5" }
+zerosize-dialog = { git = "https://github.com/zerosize-audio/ui.git", branch = "main" }
 # Exports the Audio Unit (v2) factory that wraps the CLAP entry point nih-plug exports.
 clap-wrapper = { version = "0.3.1", default-features = false, features = ["auv2", "parallel"] }
 
@@ -69,3 +69,8 @@ nih_plug_egui = { path = "vendor/nih_plug_egui" }
 
 [patch.crates-io]
 clap-wrapper = { path = "vendor/clap-wrapper" }
+
+# As in the root workspace: unoptimised, the factory bank and the editor's text are slow enough for
+# tests with time limits to fail on a busy machine.
+[profile.dev]
+opt-level = 1
