@@ -69,3 +69,8 @@ nih_plug_egui = { path = "vendor/nih_plug_egui" }
 
 [patch.crates-io]
 clap-wrapper = { path = "vendor/clap-wrapper" }
+
+# As in the root workspace: unoptimised, the factory bank and the editor's text are slow enough for
+# tests with time limits to fail on a busy machine.
+[profile.dev]
+opt-level = 1
