@@ -67,7 +67,6 @@ impl GuiContext for Recorder {
     }
 }
 
-/// An editor with a playing factory bank behind it, as the audio thread would leave it.
 fn resize(state: &Arc<EguiState>, (w, h): (u32, u32)) {
     state.set(Arc::into_inner(EguiState::from_size(w, h)).expect("unshared"));
 }
@@ -81,6 +80,7 @@ fn button(pos: Pos2, pressed: bool) -> Event {
     }
 }
 
+/// An editor with a playing factory bank behind it, as the audio thread would leave it.
 struct Editor {
     egui: egui::Context,
     gui: Gui,
