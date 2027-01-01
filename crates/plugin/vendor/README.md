@@ -30,6 +30,11 @@ Search for "Patched for digicore" to find them.
 - `baseview/src/macos/window.rs`: a window event that arrives while the handler is borrowed waits until
   that borrow ends, and a frame that arrives then is skipped. Both panicked, which ended the host: when
   something runs the run loop inside a frame, a file dialog opens there and takes the focus.
+- `baseview/src/deferred.rs` (new), `win/window.rs`, `win/drop_target.rs`: the same on Windows. A VST3
+  host is told of a parameter change while the editor draws, and it may dispatch the editor's own window
+  messages before it returns; picking a preset, which sets many parameters in one frame, could then end
+  the host. A window destroyed from inside a handler call leaks its state rather than freeing it under
+  that call. VXT has the same guard.
 - `baseview/src/gl/x11.rs`, `win.rs`: an sRGB-capable OpenGL framebuffer is preferred, not required.
   Where there is none (Xvfb, remote X, some VMs), baseview panicked on Linux, which takes the host
   down, and on Windows went on with an invalid pixel format. Nothing turns on sRGB output, so the
