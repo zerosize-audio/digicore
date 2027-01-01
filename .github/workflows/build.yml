@@ -171,6 +171,12 @@ jobs:
             grep -q 'AU VALIDATION SUCCEEDED' "$log" || { echo "auval ($arch) did not succeed"; exit 1; }
           done
 
+      # A file dialog must not take the DAW down, whatever macOS does with it.
+      - name: Open a file dialog in the Audio Unit
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: .github/check_dialog.sh
+
       - name: Bundle
         if: runner.os != 'macOS'
         working-directory: crates/plugin
