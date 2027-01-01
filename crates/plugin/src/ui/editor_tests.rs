@@ -510,7 +510,8 @@ fn the_grip_stops_at_the_limits_and_a_double_click_restores_the_size() {
     assert_eq!(ed.params().state.read().unwrap().ui_scale, 100);
 }
 
-/// Nothing is painted where the grip is, but the page's backdrop and the grip's own hairlines.
+/// Nothing is painted where the grip is, but the page's backdrop, the tab bar's band and the grip's
+/// own hairlines.
 #[test]
 fn the_grip_covers_nothing() {
     let size = vec2(crate::EDITOR_SIZE.0 as f32, crate::EDITOR_SIZE.1 as f32);
@@ -529,7 +530,8 @@ fn the_grip_covers_nothing() {
                 r.intersects(grip) && !(r.width() >= size.x && r.height() >= size.y)
             })
             .collect();
-        assert_eq!(inside.len(), 3, "{}: {inside:?}", page.title());
+        assert_eq!(inside.len(), 4, "{}: {inside:?}", page.title());
+        assert!(matches!(&inside[0].shape, egui::Shape::Rect(r) if r.rect.width() >= size.x));
     }
 }
 
