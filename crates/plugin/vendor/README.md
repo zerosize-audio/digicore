@@ -55,6 +55,9 @@ Search for "Patched for digicore" to find them.
 - `baseview/src/x11/window.rs`: `focus` and `has_focus` use the UI kit's `zerosize-x11` (branch `main`
   of [zerosize-audio/ui](https://github.com/zerosize-audio/ui), pinned by `../Cargo.lock`). Upstream
   left both unimplemented, so opening a text field on Linux panicked.
+- `baseview/src/x11/window.rs`, `event_loop.rs`: closing the editor stops its thread and waits for it, with
+  the UI kit's `zerosize_x11::WindowThread`. Upstream only asked it to stop, so it ran on after the host had
+  destroyed the plugin, and could crash a host that then unloaded the plugin or opened another editor.
 - `baseview/src/x11/keyboard.rs`: Alt, Num Lock and Meta are read from the X modifier masks (`MOD1`,
   `MOD2`, `MOD4`). Upstream read mouse button masks, so on Linux every release of the left button came
   with Alt held, and a double-click on a number field did not open it.
