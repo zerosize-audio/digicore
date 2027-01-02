@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "digicore-plugin"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64",
  "clap-wrapper",
