@@ -13,20 +13,21 @@
 )]
 
 pub mod pages;
+pub mod window;
 pub mod worker;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use nih_plug::prelude::*;
-use nih_plug_egui::create_egui_editor;
-use nih_plug_egui::egui::{self, Key};
-use zerosize_ui::window::{self, ScaleLimits};
+use egui::Key;
+use nice_plug::prelude::*;
+use zerosize_ui::window::{self as kit_window, ScaleLimits};
 use zerosize_ui::{Chrome, Skin, Spread, TabBar};
 
 use crate::params::{CcTarget, DigicoreParams, PADS};
 use crate::shared::{CC_WRITE_BACK, NO_OVERRIDE, Shared};
+use window::EditorWindow;
 use worker::{Job, Worker};
 
 /// What the editor works with.
@@ -101,6 +102,8 @@ pub struct Gui {
     /// The resize grip was let go or double-clicked: save the window's scale next frame, once the
     /// host has answered.
     settled: bool,
+    /// The window's size in the last frame, `None` before the first.
+    window: Option<(u32, u32)>,
     worker: Option<Worker>,
 }
 
@@ -114,6 +117,7 @@ impl Gui {
             key_pads: 0,
             bank: pages::bank::BankUi::default(),
             settled: false,
+            window: None,
             worker: None,
         }
     }
@@ -129,28 +133,9 @@ impl Gui {
     pub fn set_scale(&mut self, percent: u16) {
         let percent = percent.clamp(75, 200);
         self.save_scale(percent);
-        self.request_size(scaled_size(percent));
-    }
-
-    /// As the editor opens: asks for the size of the saved scale. A window the grip left at a
-    /// scale that rounds to it stays as it is.
-    fn restore_scale(&mut self) {
-        self.settled = false;
-        let saved = self.scale();
-        let window = self.ctx.params.editor_state.size();
-        if SCALE_LIMITS
-            .scale_of(window, crate::EDITOR_SIZE)
-            .map(percent_of)
-            != Some(saved)
-        {
-            self.request_size(scaled_size(saved));
-        }
-    }
-
-    /// Asks once: a host that refuses is not asked again until the user asks for another size.
-    fn request_size(&self, size: (u32, u32)) {
+        let size = scaled_size(percent);
         if self.ctx.params.editor_state.size() != size {
-            self.ctx.params.editor_state.set_requested_size(size);
+            self.ctx.params.editor_state.request(size);
         }
     }
 
@@ -162,15 +147,23 @@ impl Gui {
             .unwrap_or_else(PoisonError::into_inner)
             .ui_scale = percent;
     }
+}
 
-    fn scale(&self) -> u16 {
-        self.ctx
-            .params
-            .state
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .ui_scale
-            .clamp(75, 200)
+/// The size the editor opens at: that of the saved scale. A window the grip left at a scale that
+/// rounds to it opens as it was.
+fn opening_size(params: &DigicoreParams) -> (u32, u32) {
+    let scale = params
+        .state
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .ui_scale
+        .clamp(75, 200);
+    let window = params.editor_state.size();
+    let left = SCALE_LIMITS.scale_of(window, crate::EDITOR_SIZE);
+    if left.map(percent_of) == Some(scale) {
+        window
+    } else {
+        scaled_size(scale)
     }
 }
 
@@ -186,27 +179,26 @@ pub fn scaled_size(percent: u16) -> (u32, u32) {
 
 /// Builds the editor.
 #[must_use]
-pub fn create(ctx: EditorContext) -> Option<Box<dyn Editor>> {
-    create_egui_editor(
-        ctx.params.editor_state.clone(),
-        Gui::new(ctx),
-        |egui_ctx, gui| {
-            install_style(egui_ctx);
-            gui.restore_scale();
-            if gui
-                .ctx
-                .shared
-                .bank
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .samples
-                .is_empty()
-            {
-                gui.worker().send(Job::Restore);
-            }
-        },
-        update,
-    )
+pub fn create(ctx: EditorContext) -> EditorWindow {
+    EditorWindow::new(ctx)
+}
+
+/// A window has opened, and draws its first frame next.
+fn opened(egui_ctx: &egui::Context, gui: &mut Gui) {
+    install_style(egui_ctx);
+    gui.window = None;
+    gui.settled = false;
+    let empty = gui
+        .ctx
+        .shared
+        .bank
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .samples
+        .is_empty();
+    if empty {
+        gui.worker().send(Job::Restore);
+    }
 }
 
 /// The kit's fonts and Studio skin, and the editor's own options.
@@ -239,12 +231,18 @@ fn update(ui: &mut egui::Ui, setter: &ParamSetter, gui: &mut Gui) {
     let ctx = ui.ctx().clone();
     let state = gui.ctx.params.editor_state.clone();
     // First in every pass: the zoom follows the window.
-    window::apply_zoom_within(&ctx, state.size(), crate::EDITOR_SIZE, SCALE_LIMITS);
+    kit_window::apply_zoom_within(&ctx, state.size(), crate::EDITOR_SIZE, SCALE_LIMITS);
     // The first pass of a frame, so the host has answered the grip's last request. What the
-    // window has is saved: a host may have refused what the grip asked for.
-    if ctx.current_pass_index() == 0 && std::mem::take(&mut gui.settled) {
-        let scale = SCALE_LIMITS.current_scale(state.size(), crate::EDITOR_SIZE);
-        gui.save_scale(percent_of(scale));
+    // window has is saved: a host may have refused what the grip asked for. A host may also answer
+    // later, or resize the window itself.
+    if ctx.current_pass_index() == 0 {
+        let size = state.size();
+        let resized = gui.window.replace(size).is_some_and(|last| last != size);
+        let dragged = ctx.input(|i| i.pointer.any_down());
+        if std::mem::take(&mut gui.settled) || resized && !dragged {
+            let scale = SCALE_LIMITS.current_scale(size, crate::EDITOR_SIZE);
+            gui.save_scale(percent_of(scale));
+        }
     }
 
     let shared = gui.ctx.shared.clone();
@@ -266,13 +264,22 @@ fn update(ui: &mut egui::Ui, setter: &ParamSetter, gui: &mut Gui) {
             }
             nav_bar(ui, gui);
             // Last, so that it is on top.
-            let grip =
-                window::resize_grip_within(ui, state.size(), crate::EDITOR_SIZE, 1.0, SCALE_LIMITS);
+            let grip = kit_window::resize_grip_within(
+                ui,
+                state.size(),
+                crate::EDITOR_SIZE,
+                1.0,
+                SCALE_LIMITS,
+            );
             if let Some(size) = grip.request {
-                state.set_requested_size(size);
+                state.request(size);
             }
             gui.settled |= grip.settled.is_some();
         });
+    // After the zoom, which also asks for a size: the last request of a frame counts.
+    if let Some(size) = state.take_request() {
+        kit_window::request_size(&ctx, size);
+    }
 
     gui.mouse_pads = mouse;
     let pads = gui.mouse_pads | gui.key_pads;

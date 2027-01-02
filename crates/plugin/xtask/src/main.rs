@@ -2,12 +2,12 @@
 //!   `cargo xtask bundle digicore-plugin --release`            host target only
 //!   `cargo xtask bundle-universal digicore-plugin --release`  macOS, x86_64 + aarch64 lipo'd
 //!
-//! `nih_plug_xtask::main` finds the workspace root by walking up to the outermost `Cargo.toml`,
+//! `nice_plug_xtask::main` finds the workspace root by walking up to the outermost `Cargo.toml`,
 //! which is the main digicore workspace above this crate. This crate is its own workspace, so the
 //! build and bundle steps are called directly from its folder instead.
 //!
 //! On macOS a `digicore.component` (Audio Unit v2) is written next to the CLAP and VST3
-//! bundles. nih-plug has no AU support: the component reuses the CLAP binary, which also exports
+//! bundles. nice-plug has no AU support: the component reuses the CLAP binary, which also exports
 //! `GetPluginFactoryAUV2` (see `clap_wrapper::export_auv2!` in the plugin crate), and only needs
 //! its own Info.plist.
 
@@ -18,7 +18,7 @@ use std::process::Command;
 const PACKAGE: &str = "digicore-plugin";
 const NAME: &str = "digicore";
 
-fn main() -> nih_plug_xtask::Result<()> {
+fn main() -> nice_plug_xtask::Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("xtask lives in crates/plugin/xtask");
@@ -34,8 +34,8 @@ fn main() -> nih_plug_xtask::Result<()> {
     let packages = [PACKAGE.to_string()];
     match command.as_str() {
         "bundle" => {
-            nih_plug_xtask::build(&packages, &args)?;
-            nih_plug_xtask::bundle(Path::new("target"), PACKAGE, &args, false)?;
+            nice_plug_xtask::build(&packages, &args)?;
+            nice_plug_xtask::bundle(Path::new("target"), PACKAGE, &args, false)?;
             component_on_macos()?;
         }
         "bundle-universal" => {
@@ -44,9 +44,9 @@ fn main() -> nih_plug_xtask::Result<()> {
             for triple in ["x86_64-apple-darwin", "aarch64-apple-darwin"] {
                 let mut slice_args = args.clone();
                 slice_args.push(format!("--target={triple}"));
-                nih_plug_xtask::build(&packages, &slice_args)?;
+                nice_plug_xtask::build(&packages, &slice_args)?;
             }
-            nih_plug_xtask::bundle(Path::new("target"), PACKAGE, &args, true)?;
+            nice_plug_xtask::bundle(Path::new("target"), PACKAGE, &args, true)?;
             component_on_macos()?;
         }
         other => {

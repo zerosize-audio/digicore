@@ -7,11 +7,11 @@ rust-version = "1.97"
 license = "GPL-3.0-only"
 publish = false
 
-# This crate is its own workspace: nih-plug's `standalone` feature pulls in native audio and MIDI
+# This crate is its own workspace: nice-plug's `standalone` feature pulls in native audio and MIDI
 # backends that should stay out of the core crates' dependency resolution. Build it from this folder.
 [workspace]
 members = [".", "xtask"]
-exclude = ["vendor/baseview", "vendor/clap-wrapper", "vendor/egui-baseview", "vendor/nih_plug", "vendor/nih_plug_egui"]
+exclude = ["vendor/baseview", "vendor/clap-wrapper", "vendor/egui-baseview", "vendor/nice-plug"]
 resolver = "3"
 
 [lib]
@@ -26,11 +26,13 @@ digicore-machine = { path = "../digicore-machine" }
 digicore-bank = { path = "../digicore-bank" }
 serde = { version = "1", features = ["derive"] }
 rtrb = "0.3"
-# nih-plug is pinned to a commit; the same rev is in Cargo.lock.
-nih_plug = { git = "https://github.com/robbert-vdh/nih-plug", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683", default-features = false, features = ["vst3", "standalone", "assert_process_allocs"] }
+# The plugin framework, patched below. `unsafe_flush_denormals`: the audio callback runs with denormals flushed
+# to zero. `tracing-subscriber`: messages go to stderr.
+nice-plug = { version = "0.4.2", default-features = false, features = ["editor", "vst3", "standalone", "assert_process_allocs", "unsafe_flush_denormals", "tracing-subscriber"] }
+nice-plug-egui = "0.6"
 # Without egui's bundled fonts: the editor ships Geist only, from zerosize-ui (see
 # THIRD_PARTY_NOTICES.md).
-nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683", default-features = false, features = ["opengl"] }
+egui = { version = "0.37", default-features = false }
 # The Zerosize Audio control kit the editor is drawn with (MIT OR Apache-2.0); Cargo.lock pins the commit.
 zerosize-ui = { git = "https://github.com/zerosize-audio/ui.git", branch = "main" }
 # The bank saved with the project: zstd-compressed, base64.
@@ -44,31 +46,41 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 # rfd's file dialogs, without the ways they can take the host down on macOS.
 zerosize-dialog = { git = "https://github.com/zerosize-audio/ui.git", branch = "main" }
-# Exports the Audio Unit (v2) factory that wraps the CLAP entry point nih-plug exports.
+# Exports the Audio Unit (v2) factory that wraps the CLAP entry point nice-plug exports.
 clap-wrapper = { version = "0.3.1", default-features = false, features = ["auv2", "parallel"] }
+
+[dev-dependencies]
+serde_json = "1"
+# The host in examples/window.
+clap-sys = "0.5"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = "0.13"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The versions that baseview has.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std", "objc2-core-foundation", "NSApplication", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSResponder",
+    "NSRunningApplication", "NSView", "NSWindow",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std", "objc2-core-foundation", "NSArray", "NSDate", "NSGeometry", "NSObjCRuntime", "NSRunLoop", "NSString",
+] }
 
 [lints.rust]
 unsafe_code = "allow"
-# Raised inside nih-plug's `nih_export_vst3!` (vst3-com's vtable macro), not in this crate.
-semicolon_in_expressions_from_non_local_macros = "allow"
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 module_name_repetitions = "allow"
 
-# Patched copies of baseview, egui-baseview, nih-plug and clap-wrapper. See vendor/README.md.
-[patch."https://github.com/RustAudio/baseview.git"]
-baseview = { path = "vendor/baseview" }
-
-[patch."https://github.com/BillyDM/egui-baseview.git"]
-egui-baseview = { path = "vendor/egui-baseview" }
-
-[patch."https://github.com/robbert-vdh/nih-plug"]
-nih_plug = { path = "vendor/nih_plug" }
-nih_plug_egui = { path = "vendor/nih_plug_egui" }
-
+# Patched copies of nice-plug, egui-baseview, baseview (the UI kit's) and clap-wrapper. See vendor/README.md.
 [patch.crates-io]
+nice-plug = { path = "vendor/nice-plug" }
+egui-baseview = { path = "vendor/egui-baseview" }
 clap-wrapper = { path = "vendor/clap-wrapper" }
+baseview = { path = "vendor/baseview" }
 
 # As in the root workspace: unoptimised, the factory bank and the editor's text are slow enough for
 # tests with time limits to fail on a busy machine.

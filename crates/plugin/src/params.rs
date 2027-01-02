@@ -2,11 +2,11 @@
 
 use std::sync::{Arc, Mutex, RwLock};
 
-use nih_plug::prelude::*;
-use nih_plug_egui::EguiState;
+use nice_plug::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::EDITOR_SIZE;
+use crate::ui::window::EditorSize;
 
 /// Size of the firmware's settings page.
 pub const SETTINGS_PAGE: usize = 256;
@@ -203,7 +203,7 @@ impl Default for PersistedState {
 #[derive(Params)]
 pub struct DigicoreParams {
     #[persist = "editor-state"]
-    pub editor_state: Arc<EguiState>,
+    pub editor_state: Arc<EditorSize>,
 
     #[persist = "digicore-state"]
     pub state: Arc<RwLock<PersistedState>>,
@@ -260,7 +260,7 @@ impl Default for DigicoreParams {
             pressed: BoolParam::new(format!("Pad {}", i + 1), false),
         });
         Self {
-            editor_state: EguiState::from_size(EDITOR_SIZE.0, EDITOR_SIZE.1),
+            editor_state: EditorSize::new(EDITOR_SIZE),
             state: Arc::new(RwLock::new(PersistedState::default())),
             settings_page: Arc::new(Mutex::new(Vec::with_capacity(SETTINGS_PAGE))),
             selector: IntParam::new("Selector", 1, IntRange::Linear { min: 1, max: 8 }),
@@ -302,5 +302,40 @@ impl Default for DigicoreParams {
             .with_value_to_string(formatters::v2s_f32_gain_to_db(1))
             .with_string_to_value(formatters::s2v_f32_gain_to_db()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::*;
+
+    /// A project saved with digicore 0.1.8, its window dragged to 113% (the settings page is
+    /// shortened).
+    const STATE_0_1_8: &str = r#"{"version":"0.1.8","params":{"dac":{"string":"clean"},"filter_vol":{"f32":0.25},"knob_a":{"f32":0.5},"knob_b":{"f32":0.75},"output":{"f32":0.5},"pad_1":{"bool":false},"pad_2":{"bool":true},"pad_3":{"bool":false},"pad_4":{"bool":false},"pad_5":{"bool":false},"pad_6":{"bool":false},"pad_7":{"bool":false},"pad_8":{"bool":false},"random":{"string":"free"},"resync":{"string":"4bars"},"seed":{"i32":42},"selector":{"i32":3},"stopped":{"string":"freerun"},"sync":{"string":"internal"}},"fields":{"digicore-state":"{\"state_version\":1,\"bank_zstd_b64\":\"KLUv\",\"pad_notes\":[60,61,62,63,64,65,66,67],\"cc_map\":[1,null,22,23,24,25,26,27,28,29,30,31,7],\"trigger_note\":127,\"ui_scale\":113}","editor-state":"{\"size\":[1446,1085]}","settings-page":"[1,2,255]"}}"#;
+
+    #[test]
+    fn a_project_saved_with_0_1_8_loads() {
+        let saved: PluginState = serde_json::from_str(STATE_0_1_8).unwrap();
+        let params = DigicoreParams::default();
+
+        let ids: BTreeSet<String> = params.param_map().into_iter().map(|(id, ..)| id).collect();
+        assert_eq!(ids, saved.params.keys().cloned().collect());
+
+        params.deserialize_fields(&saved.fields);
+        assert_eq!(params.editor_state.size(), (1446, 1085));
+        assert_eq!(*params.settings_page.lock().unwrap(), [1, 2, 255]);
+        {
+            let state = params.state.read().unwrap();
+            assert_eq!(state.bank_zstd_b64, "KLUv");
+            assert_eq!(state.pad_notes, [60, 61, 62, 63, 64, 65, 66, 67]);
+            assert_eq!(state.cc_map[..3], [Some(1), None, Some(22)]);
+            assert_eq!(state.trigger_note, Some(127));
+            assert_eq!(state.ui_scale, 113);
+        }
+        // Saved again it reads the same, so 0.1.8 opens it too.
+        let again: BTreeMap<String, String> = params.serialize_fields();
+        assert_eq!(again, saved.fields);
     }
 }

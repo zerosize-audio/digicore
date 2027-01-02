@@ -88,28 +88,33 @@ void CLAP_WRAPPER_TIMER_CALLBACK(CFRunLoopTimerRef timer, void *info)
 {
   LOGINFO("[clap-wrapper] creating NSView");
 
+  // digicore patch, as in clap-wrapper 0.18: the view exists before the plugin makes its window, as
+  // the plugin may ask for a size from inside create(). Upstream 0.3.1 set the frame of a view that
+  // was not initialised yet, which raises an exception and ends the host.
+  self = [super initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
+  if (!self) return nil;
+
   ui = *cont;
-  canary = 0xbeebbeeb;
 
   if (ui._registerWindow)
   {
     ui._registerWindow((clap_window_t *)self, &canary);
   }
   ui._createWindow();
+  // Only now may -setFrame: hand a size to the plugin: one from inside create() is its own.
+  canary = 0xbeebbeeb;
+
   auto gui = ui._plugin->_ext._gui;
 
-  // actually, the host should send an appropriate size,
-  // yet, they actually just send utter garbage, so: don't care
-  // if (size.width == 0 || size.height == 0)
+  // The host should send an appropriate size, but they send garbage: the plugin's answer decides.
   {
-    // gui->get_size(ui._plugin->_plugin,)
     uint32_t w, h;
     if (gui->get_size(ui._plugin->_plugin, &w, &h))
     {
       size = {(double)w, (double)h};
+      [super setFrame:NSMakeRect(0, 0, size.width, size.height)];
     }
   }
-  self = [super initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
 
   // gui->show(ui._plugin->_plugin);
 

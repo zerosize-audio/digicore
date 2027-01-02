@@ -642,7 +642,7 @@ void WrapAsAUV2::flushPendingHostValues()
   };
   clap_input_events_t in{&events, List::size, List::get};
   // No output list: the plugin keeps its outgoing events for the next render call. digicore's
-  // plugin (nih-plug, patched) accepts a null list and applies only the values here, which is
+  // plugin (nice-plug, patched) accepts a null list and applies only the values here, which is
   // safe while the audio thread runs.
   _plugin->_ext._params->flush(_plugin->_plugin, &in, nullptr);
 }

@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 use digicore_bank::{Bank, CAPACITY_BYTES, MAX_SAMPLES, NAME_BYTES, SAMPLE_RATE, Sample};
 use digicore_machine::UiSnapshot;
-use nih_plug_egui::egui::{self, Align2, Id, Sense, Ui, Vec2, vec2};
+use egui::{self, Align2, Id, Sense, Ui, Vec2, vec2};
 use zerosize_ui::{
     Bar, Button, Columns, Field, Label, Notice, NumberField, Peaks, PopupList, Readout, Skin,
     TableRow, Type, Waveform, note, paint_tracked, table_header,

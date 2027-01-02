@@ -59,7 +59,7 @@ impl Worker {
             .name("digicore-worker".into())
             .spawn(move || run(&params, &shared, &rx));
         if let Err(e) = spawned {
-            nih_plug::nih_error!("cannot start the worker thread: {e}");
+            nice_plug::nice_error!("cannot start the worker thread: {e}");
         }
         Self { tx }
     }

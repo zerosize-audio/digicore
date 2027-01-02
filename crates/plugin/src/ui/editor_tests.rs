@@ -4,10 +4,7 @@
 use std::sync::Mutex;
 
 use digicore_machine::{Machine, SyncOptions, Transport};
-use nih_plug::params::internals::ParamPtr;
-use nih_plug::params::persist::PersistentField;
-use nih_plug_egui::EguiState;
-use nih_plug_egui::egui::{
+use egui::{
     Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2, ViewportId, ViewportInfo, vec2,
 };
 use zerosize_ui::window::GRIP;
@@ -34,13 +31,9 @@ impl Recorder {
     }
 }
 
-impl GuiContext for Recorder {
+impl GuiContextInner for Recorder {
     fn plugin_api(&self) -> PluginApi {
         PluginApi::Clap
-    }
-
-    fn request_resize(&self) -> bool {
-        true
     }
 
     unsafe fn raw_begin_set_parameter(&self, param: ParamPtr) {
@@ -65,10 +58,10 @@ impl GuiContext for Recorder {
     fn set_state(&self, _state: PluginState) {
         unimplemented!("the editor does not write the plugin state")
     }
-}
 
-fn resize(state: &Arc<EguiState>, (w, h): (u32, u32)) {
-    state.set(Arc::into_inner(EguiState::from_size(w, h)).expect("unshared"));
+    fn request_restart(&self) {
+        unimplemented!("the editor does not restart the plugin")
+    }
 }
 
 fn button(pos: Pos2, pressed: bool) -> Event {
@@ -85,6 +78,8 @@ struct Editor {
     egui: egui::Context,
     gui: Gui,
     host: Recorder,
+    /// The size that the last frame asked the host for.
+    asked: Option<(u32, u32)>,
 }
 
 impl Editor {
@@ -115,6 +110,7 @@ impl Editor {
             egui,
             gui: Gui::new(EditorContext { params, shared }),
             host: Recorder::default(),
+            asked: None,
         }
     }
 
@@ -132,25 +128,18 @@ impl Editor {
     }
 
     /// What the host does when it accepts a size.
-    fn resize(&self, (w, h): (u32, u32)) {
-        resize(&self.params().editor_state, (w, h));
+    fn resize(&self, size: (u32, u32)) {
+        self.params().editor_state.set_actual(size);
     }
 
-    /// The size the editor has asked for, or the window's if it has not.
+    /// The size the last frame asked for, or the window's if it asked for none.
     fn asked(&self) -> (u32, u32) {
-        create_egui_editor(
-            self.params().editor_state.clone(),
-            (),
-            |_, ()| {},
-            |_, _, ()| {},
-        )
-        .unwrap()
-        .size()
+        self.asked.unwrap_or_else(|| self.window())
     }
 
     /// Draws one frame as `egui-baseview` runs it, on a display of `native` pixels per point: the
     /// screen is given once, from the window as it is. A size in `answer` is what the host has
-    /// just agreed to, applied inside the first pass as `nih_plug_egui` does.
+    /// just agreed to, which the window has inside the first pass.
     fn run(
         &mut self,
         native: f32,
@@ -173,11 +162,22 @@ impl Editor {
         let gui = &mut self.gui;
         let mut output = self.egui.run_ui(input, |ui| {
             if let Some(size) = answer.take() {
-                resize(&gui.ctx.params.editor_state, size);
+                gui.ctx.params.editor_state.set_actual(size);
             }
             update(ui, &setter, gui);
         });
         output.textures_delta.clear();
+        // The window follows the frame's last size command, which is in zoomed points.
+        let zoom = self.egui.zoom_factor();
+        self.asked = output.viewport_output[&ViewportId::ROOT]
+            .commands
+            .iter()
+            .rev()
+            .find_map(|c| match c {
+                egui::ViewportCommand::InnerSize(s) => Some(*s * zoom),
+                _ => None,
+            })
+            .map(|s| (s.x.round() as u32, s.y.round() as u32));
         output
     }
 
@@ -368,9 +368,9 @@ fn a_size_from_the_menu_is_saved_and_asked_for() {
     ed.frame(Vec::new());
     ed.gui.set_scale(150);
     assert_eq!(ed.params().state.read().unwrap().ui_scale, 150);
+    ed.frame(Vec::new());
     assert_eq!(ed.asked(), (1920, 1440));
-    let asked = ed.asked();
-    ed.run(1.0, Some(asked), Vec::new());
+    ed.run(1.0, Some((1920, 1440)), Vec::new());
     assert!((ed.egui.zoom_factor() - 1.5).abs() < 1e-6);
     ed.gui.set_scale(500);
     assert_eq!(ed.params().state.read().unwrap().ui_scale, 200, "clamped");
@@ -378,28 +378,24 @@ fn a_size_from_the_menu_is_saved_and_asked_for() {
 
 #[test]
 fn a_saved_project_opens_at_its_scale() {
-    let mut ed = Editor::new();
+    let ed = Editor::new();
     ed.params().state.write().unwrap().ui_scale = 150;
-    ed.gui.restore_scale();
-    assert_eq!(ed.asked(), (1920, 1440));
+    assert_eq!(opening_size(ed.params()), (1920, 1440));
 
     // A size the grip left, saved as the nearest whole percent, stays as it is.
     ed.params().state.write().unwrap().ui_scale = 113;
     ed.resize((1446, 1085));
-    // Clears the earlier request, as `nih_plug_egui` does once the host has answered.
-    ed.params().editor_state.set_requested_size((1446, 1085));
-    ed.gui.restore_scale();
-    assert_eq!(ed.asked(), (1446, 1085));
+    assert_eq!(opening_size(ed.params()), (1446, 1085));
 }
 
 #[test]
 fn a_host_that_refuses_a_size_is_not_asked_every_frame() {
     let mut ed = Editor::new();
-    ed.params().state.write().unwrap().ui_scale = 200;
-    ed.gui.restore_scale();
+    ed.frame(Vec::new());
+    ed.gui.set_scale(200);
+    ed.frame(Vec::new());
     assert_eq!(ed.asked(), (2560, 1920));
-    // Refused: `nih_plug_egui` drops the request and the window stays.
-    ed.params().editor_state.set_requested_size((1280, 960));
+    // Refused: the window stays.
     for page in Page::ALL {
         ed.gui.page = page;
         for _ in 0..3 {
@@ -411,6 +407,21 @@ fn a_host_that_refuses_a_size_is_not_asked_every_frame() {
         (ed.egui.zoom_factor() - 1.0).abs() < 1e-6,
         "fills the window it has"
     );
+    let saved = ed.params().state.read().unwrap().ui_scale;
+    assert_eq!(saved, 200, "what the user picked");
+}
+
+/// A host's window edge, or an answer that comes frames after the request.
+#[test]
+fn a_size_the_host_gives_by_itself_is_saved() {
+    let mut ed = Editor::new();
+    ed.params().state.write().unwrap().ui_scale = 200;
+    // The size a window opens with is not one the user chose.
+    ed.frame(Vec::new());
+    assert_eq!(ed.params().state.read().unwrap().ui_scale, 200);
+    ed.resize((1600, 1200));
+    ed.frame(Vec::new());
+    assert_eq!(ed.params().state.read().unwrap().ui_scale, 125);
 }
 
 #[test]

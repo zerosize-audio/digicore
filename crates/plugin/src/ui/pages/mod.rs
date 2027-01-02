@@ -6,8 +6,8 @@ pub mod play;
 pub mod sequence;
 pub mod setup;
 
-use nih_plug::prelude::{EnumParam, Param, ParamSetter};
-use nih_plug_egui::egui::{self, Rect, Response, Ui, UiBuilder, vec2};
+use egui::{self, Rect, Response, Ui, UiBuilder, vec2};
+use nice_plug::prelude::{EnumParam, Param, ParamSetter};
 use zerosize_ui::metrics;
 
 /// Steps a continuous parameter takes on a kit knob (the knob edits integers).
@@ -89,7 +89,7 @@ pub fn enum_switch<T>(
     width: f32,
 ) -> Response
 where
-    T: nih_plug::prelude::Enum + PartialEq + Copy + 'static,
+    T: nice_plug::prelude::Enum + PartialEq + Copy + 'static,
 {
     let value = param.value();
     let mut i = choices.iter().position(|(v, _)| *v == value).unwrap_or(0);

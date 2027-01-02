@@ -1,98 +1,75 @@
 # Vendored crates
 
-Five crates are patched here through `[patch]` entries in `../Cargo.toml`. Each copy
-is the upstream source at the revision in `Cargo.lock`, with `.git` and `.github` removed and the licence
-files kept.
+Four crates are patched here through `[patch.crates-io]` entries in `../Cargo.toml`. Each copy is the upstream source
+with the licence files kept.
 
-| Folder | Upstream | Revision |
+| Folder | Upstream | Version |
 | --- | --- | --- |
-| `baseview` | [RustAudio/baseview](https://github.com/RustAudio/baseview) | `9a0b42c09d712777b2edb4c5e0cb6baf21e988f0` (also replaces `579130ec…`, used by nih-plug's standalone wrapper) |
-| `clap-wrapper` | [blepfx/clap-wrapper-rs](https://github.com/blepfx/clap-wrapper-rs) 0.3.1 from crates.io, bundling [free-audio/clap-wrapper](https://github.com/free-audio/clap-wrapper) | crates.io `0.3.1`, without `external/vst3sdk` (only the AU wrapper is built) |
-| `egui-baseview` | [BillyDM/egui-baseview](https://github.com/BillyDM/egui-baseview) | `ec70c3fe6b2f070dcacbc22924431edbe24bd1c0` |
-| `nih_plug` | [robbert-vdh/nih-plug](https://github.com/robbert-vdh/nih-plug) (with `nih_plug_derive`) | `de421011f41a6d10fc8c7a6084e4f4dee0143683` |
-| `nih_plug_egui` | [robbert-vdh/nih-plug](https://github.com/robbert-vdh/nih-plug) | `de421011f41a6d10fc8c7a6084e4f4dee0143683` |
+| `baseview` | [RustAudio/baseview](https://github.com/RustAudio/baseview), the copy in [zerosize-audio/ui](https://github.com/zerosize-audio/ui) | 0.4.2, the UI kit's commit `ccbc7fdbbfd43c7484f4cf423f9a7b945107891d` |
+| `clap-wrapper` | [blepfx/clap-wrapper-rs](https://github.com/blepfx/clap-wrapper-rs), bundling [free-audio/clap-wrapper](https://github.com/free-audio/clap-wrapper) | 0.3.1, without `external/vst3sdk` (only the AU wrapper is built) |
+| `egui-baseview` | [RustAudio/egui-baseview](https://github.com/RustAudio/egui-baseview) | 0.9.0, with VXT's changes, without examples |
+| `nice-plug` | [RustAudio/nice-plug](https://codeberg.org/RustAudio/nice-plug) | 0.4.2 |
 
-## Why
-
-On macOS, baseview made its own OpenGL context current and then cleared the current context after every
-frame, and dropped the window's GL objects in whatever context happened to be current. Hosts that draw
-their own UI with OpenGL on the same thread (VCV Rack, for one) lost their text and menus after the
-plugin editor closed.
+`nice-plug-egui`, `nice-plug-core` and `nice-plug-xtask` come from crates.io unchanged.
 
 ## Changes
 
-Search for "Patched for digicore" to find them.
+### baseview
 
-- `baseview/src/gl/macos.rs`: `make_current` saves the host's current CGL context and `make_not_current`
-  restores it instead of clearing it. `Drop` restores it too if its own context is still current.
-- `baseview/src/macos/window.rs`, `view.rs`: closing the window from the host now sends
-  `WindowEvent::WillClose` before teardown (before, only the close button did).
-- `baseview/src/macos/window.rs`: a window event that arrives while the handler is borrowed waits until
-  that borrow ends, and a frame that arrives then is skipped. Both panicked, which ended the host: when
-  something runs the run loop inside a frame, a file dialog opens there and takes the focus.
-- `baseview/src/deferred.rs` (new), `win/window.rs`, `win/drop_target.rs`: the same on Windows. A VST3
-  host is told of a parameter change while the editor draws, and it may dispatch the editor's own window
-  messages before it returns; picking a preset, which sets many parameters in one frame, could then end
-  the host. A window destroyed from inside a handler call leaks its state rather than freeing it under
-  that call. VXT has the same guard.
-- `baseview/src/gl/x11.rs`, `win.rs`: an sRGB-capable OpenGL framebuffer is preferred, not required.
-  Where there is none (Xvfb, remote X, some VMs), baseview panicked on Linux, which takes the host
-  down, and on Windows went on with an invalid pixel format. Nothing turns on sRGB output, so the
-  editor draws the same either way.
-- `baseview/src/gl/x11.rs`, `mod.rs`: X errors from `make_current`, `make_not_current` and
-  `swap_buffers` no longer panic; `try_make_current` says whether the context became current.
-  When a host destroys the parent window before the editor thread stops (pluginval does), every
-  call fails, and the editor thread panicked.
-- `baseview/src/gl/macos.rs`: a hardware OpenGL renderer is preferred, not required, so the editor
-  opens on Macs without one (virtual machines, CI runners) with Apple's software renderer.
-- `egui-baseview/src/window.rs`: on `WillClose`, destroys the renderer. A text field that just took
-  focus takes the keyboard on macOS and Linux. The pointer is kept unzoomed, and kept after it leaves
-  the window, so that a button released outside is still reported (the UI kit holds `PointerGone` back
-  while a button is held).
-- `egui-baseview/src/renderer/opengl/renderer.rs`: `Renderer::destroy` deletes the painter's GL objects
-  in the window's own context, then restores the previous one.
-  Drawing and `destroy` are skipped when that context can't be made current (the window is gone).
-- `baseview/src/x11/window.rs`: `focus` and `has_focus` use the UI kit's `zerosize-x11` (branch `main`
-  of [zerosize-audio/ui](https://github.com/zerosize-audio/ui), pinned by `../Cargo.lock`). Upstream
-  left both unimplemented, so opening a text field on Linux panicked.
-- `baseview/src/x11/window.rs`, `event_loop.rs`: closing the editor stops its thread and waits for it, with
-  the UI kit's `zerosize_x11::WindowThread`. Upstream only asked it to stop, so it ran on after the host had
-  destroyed the plugin, and could crash a host that then unloaded the plugin or opened another editor.
-- `baseview/src/x11/keyboard.rs`: Alt, Num Lock and Meta are read from the X modifier masks (`MOD1`,
-  `MOD2`, `MOD4`). Upstream read mouse button masks, so on Linux every release of the left button came
-  with Alt held, and a double-click on a number field did not open it.
-- `nih_plug_egui/src/lib.rs`: `EguiState::set_requested_size` is public, so the editor can ask the host
-  for a new window size when the UI scale changes.
-- `nih_plug_egui/Cargo.toml`: depends on `egui-baseview` without default features, so egui's bundled
-  fonts (Ubuntu-Light, Hack, emoji fonts) stay out of the binary. The editor ships Geist only.
-- `nih_plug/src/wrapper/clap/wrapper.rs`: after the host loads a saved state, the plugin asks the host to
-  rescan parameter values (nih-plug already did this when the plugin changed its own state), and a state
-  stream claiming more than 256 MiB is refused instead of allocated. Both were caught by `clap-validator`.
-  The copy has no `[workspace]` or `[profile]` sections. `ext_params_flush` applies parameter values
-  only, without borrowing the audio thread's note queue, so a host may flush from the main thread while
-  audio runs (the patched AU wrapper below does).
-- `clap-wrapper/external/clap-wrapper/src` (search for "digicore patch"), the Audio Unit wrapper:
-  - stepped parameters get the boolean or indexed *unit*; upstream OR-ed the unit constants into the
-    flags, so hosts showed every switch and menu as a 0..1 slider. Indexed parameters list their
-    step names (`kAudioUnitProperty_ParameterValueStrings`).
-  - values the host sets are clamped to the range, and rounded for stepped parameters.
-  - the wrapper hands host parameter changes to the plugin with the next render call. Before saving
-    state it now passes on any that no render has delivered yet, so a project saved while its track
-    is not rendering keeps them. After loading state it reports the plugin's values to the host at
-    once.
-  - a resize request is answered with `true` once the view has its new size (`detail/auv2/auv2_shared.mm`).
-    Upstream answered `false`, so the editor could not be resized in an AU host.
+The UI kit's four changes are in `baseview/ZEROSIZE.md`. One is digicore's own (search for "Patched for digicore"):
 
-## egui 0.37
+- `src/platform/macos/gl.rs`: a hardware OpenGL renderer is preferred, not required, so the editor opens on Macs
+  without one (virtual machines, CI runners) with Apple's software renderer.
 
-`egui-baseview` and `nih_plug_egui` are ported from egui 0.31 to 0.37:
+When the UI kit's copy has this too, use that one and remove this folder.
 
-- egui learns the modifier keys from `ModifiersChanged` events, which the window sends. It forgets them
-  when the window loses focus, and so does the window. Cmd is the command key on macOS for mouse events
-  too (it was Ctrl there).
-- A frame is run with `Context::run_ui`, which repeats a discarded pass itself; the update callback
-  takes `&mut egui::Ui`.
-- `ViewportCommand::InnerSize` is in zoomed points, as egui counts it, and is scaled by the zoom factor.
-  Only the frame's last one resizes the window.
-- A frame with texture changes is painted even if no repaint is due, so that they are not lost.
-- `egui-baseview`'s `wgpu` renderer and its examples are not built here and were not ported.
+### egui-baseview
+
+`egui-baseview/README.md` lists all changes under "Local patch". The ones digicore depends on most:
+
+- On macOS the OpenGL context that was current before a frame is current again after it, and after the window closes.
+  The painter's objects are deleted in the window's own context. Hosts that draw their own UI with OpenGL on the same
+  thread (VCV Rack, for one) otherwise lose their text and menus.
+- Nothing is drawn or deleted when the window's context can't be made current: the host destroyed the window.
+- An event or a frame that arrives inside another one does not panic, which would end the host. A file dialog opened
+  in a frame brings such events, and so does a host that is told of a parameter change.
+- A text field that just opened takes the keyboard. The pointer is kept unzoomed, and a button released outside the
+  window is reported.
+- The keys that play the pads are the editor's also while no text field is open (`Frame::set_played_keys`, digicore's).
+
+### nice-plug
+
+`nice-plug/README.md` lists the changes under "Local patch": a parameter flush from the main thread while audio runs
+(the Audio Unit wrapper below does that), and a host that destroys the editor from inside a call into it.
+
+### clap-wrapper
+
+The Audio Unit wrapper in `clap-wrapper/external/clap-wrapper/src`. Search for "digicore patch" to find the changes:
+
+- stepped parameters get the boolean or indexed *unit*; upstream OR-ed the unit constants into the
+  flags, so hosts showed every switch and menu as a 0..1 slider. Indexed parameters list their
+  step names (`kAudioUnitProperty_ParameterValueStrings`).
+- values the host sets are clamped to the range, and rounded for stepped parameters.
+- the wrapper hands host parameter changes to the plugin with the next render call. Before saving
+  state it now passes on any that no render has delivered yet, so a project saved while its track
+  is not rendering keeps them. After loading state it reports the plugin's values to the host at
+  once.
+- a resize request is answered with `true` once the view has its new size (`detail/auv2/auv2_shared.mm`).
+  Upstream answered `false`, so the editor could not be resized in an AU host.
+- the view exists before the plugin makes its window (`detail/auv2/wrappedview.asinclude.mm`), as in clap-wrapper 0.18.
+  The plugin may ask for a size while it does so. Upstream then set the size of a view that was not initialised yet,
+  which raised an exception and ended the host.
+
+Releases up to 0.18.0 don't pass on the waiting parameter changes before they save state, so this copy stays.
+
+## What the earlier copies did
+
+digicore used nih-plug and baseview 0.1 before, with more changes. These need no patch here any more:
+
+- baseview 0.4: an OpenGL framebuffer without sRGB (the editor doesn't ask for one), X errors as results instead of
+  panics, and the focus and the modifier keys on X11.
+- The UI kit's baseview: closing the editor on Linux waits for its thread.
+- nice-plug: after the host loads a saved state, it is asked to read the parameter values again, and a state stream
+  that claims more than 256 MiB is refused.
+- egui's bundled fonts (Ubuntu-Light, Hack, emoji fonts) stay out because nothing here turns on egui's `default_fonts`.
+- The window size that the editor asks for is in `../src/ui/window.rs`.

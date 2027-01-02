@@ -1,7 +1,7 @@
 //! SEQUENCE: the firmware sequencer's memory, recording and playback state.
 
 use digicore_machine::UiSnapshot;
-use nih_plug_egui::egui::{self, Ui};
+use egui::{self, Ui};
 use zerosize_ui::{Button, Label, MemoryGrid, Readout, body};
 
 use super::{at, header, rect};

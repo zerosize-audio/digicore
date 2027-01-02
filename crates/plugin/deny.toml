@@ -1,6 +1,6 @@
-# Licence policy for the plugin workspace. The plugin is GPL-3.0-only because of the VST3 bindings;
-# everything else must stay permissive (MPL-2.0 accepted for unmodified audio decoders). Checked in
-# CI with `cargo deny check licenses`.
+# Licence policy for the plugin workspace. The plugin is GPL-3.0-only; everything it is built from
+# must stay permissive (MPL-2.0 accepted for unmodified audio decoders). Checked in CI with
+# `cargo deny check licenses`.
 
 [graph]
 all-features = false
@@ -23,11 +23,8 @@ allow = [
     "BSL-1.0",
 ]
 exceptions = [
-    # The VST3 SDK bindings; the reason the plugin is GPL-3.0.
-    { crate = "vst3-sys", allow = ["GPL-3.0-only"] },
-    { crate = "vst3-com", allow = ["GPL-3.0-only"] },
-    # nih-plug's allocation checker.
-    { crate = "assert_no_alloc", allow = ["BSD-1-Clause"] },
+    # nice-plug's allocation checker.
+    { crate = "nice-assert-no-alloc", allow = ["BSD-1-Clause"] },
 ]
 
 [licenses.private]

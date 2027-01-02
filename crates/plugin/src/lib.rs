@@ -8,7 +8,8 @@ use digicore_machine::{
     DacMode, Inputs, Machine, MidiOut, RandomMode as MRandom, Resync as MResync, SyncMode as MSync,
     SyncOptions, Transport, WhenStopped as MStopped,
 };
-use nih_plug::prelude::*;
+use nice_plug::midi::{Channel, Key, VoiceID};
+use nice_plug::prelude::*;
 
 pub mod cc;
 pub mod params;
@@ -83,17 +84,17 @@ impl Digicore {
             digicore_bank::factory_bank(0)
         } else {
             ui::worker::decode_bank(&saved).unwrap_or_else(|e| {
-                nih_log!("saved bank unreadable, using the factory bank: {e}");
+                nice_log!("saved bank unreadable, using the factory bank: {e}");
                 digicore_bank::factory_bank(0)
             })
         };
         match bank.to_blob() {
             Ok(blob) => {
                 if let Err(e) = self.machine.set_bank(&blob) {
-                    nih_log!("bank rejected by the firmware: {e:?}");
+                    nice_log!("bank rejected by the firmware: {e:?}");
                 }
             }
-            Err(e) => nih_log!("bank could not be serialised: {e}"),
+            Err(e) => nice_log!("bank could not be serialised: {e}"),
         }
         if let Ok(mut b) = self.shared.bank.write() {
             *b = bank;
@@ -237,12 +238,19 @@ impl Digicore {
                     break;
                 }
                 match event {
-                    NoteEvent::NoteOn { note, velocity, .. } => {
+                    NoteEvent::NoteOn {
+                        key: Key::Number(note),
+                        velocity,
+                        ..
+                    } => {
                         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                         let v = (velocity * 127.0).round().clamp(1.0, 127.0) as u8;
                         self.machine.note(note, v);
                     }
-                    NoteEvent::NoteOff { note, .. } => self.machine.note(note, 0),
+                    NoteEvent::NoteOff {
+                        key: Key::Number(note),
+                        ..
+                    } => self.machine.note(note, 0),
                     NoteEvent::MidiCC { cc, value, .. } => {
                         let current = self.cc_current;
                         self.cc.on_cc(&self.shared, cc, value, &current);
@@ -338,12 +346,13 @@ impl<C: ProcessContext<Digicore>> HostEvents for ContextEvents<'_, C> {
     }
 
     fn send_event(&mut self, event: PluginNoteEvent<Digicore>) {
-        self.0.send_event(event);
+        // Refused only when the block already has more events than the host takes.
+        let _ = self.0.try_send_event(event);
     }
 }
 
 /// The host transport as the machine takes it.
-fn machine_transport(t: &nih_plug::context::process::Transport) -> Transport {
+fn machine_transport(t: &nice_plug::context::process::Transport) -> Transport {
     Transport {
         playing: t.playing,
         bpm: t.tempo.unwrap_or(120.0),
@@ -369,16 +378,16 @@ fn send_midi(host: &mut impl HostEvents, start: usize, len: usize, m: MidiOut) {
     match m.status & 0xf0 {
         0x90 if m.data2 > 0 => host.send_event(NoteEvent::NoteOn {
             timing,
-            voice_id: None,
-            channel,
-            note: m.data1,
+            voice_id: VoiceID::Wildcard,
+            channel: Channel::Number(channel),
+            key: Key::Number(m.data1),
             velocity,
         }),
         0x80 | 0x90 => host.send_event(NoteEvent::NoteOff {
             timing,
-            voice_id: None,
-            channel,
-            note: m.data1,
+            voice_id: VoiceID::Wildcard,
+            channel: Channel::Number(channel),
+            key: Key::Number(m.data1),
             velocity,
         }),
         _ => {}
@@ -405,23 +414,24 @@ impl Plugin for Digicore {
 
     type SysExMessage = ();
     type BackgroundTask = ();
+    type Editor = ui::window::EditorWindow;
 
     fn params(&self) -> Arc<dyn Params> {
         self.params.clone()
     }
 
-    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
-        ui::create(ui::EditorContext {
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
+        Some(ui::create(ui::EditorContext {
             params: self.params.clone(),
             shared: self.shared.clone(),
-        })
+        }))
     }
 
-    fn initialize(
+    fn activate(
         &mut self,
         _layout: &AudioIOLayout,
         config: &BufferConfig,
-        context: &mut impl InitContext<Self>,
+        context: &mut impl ActivateContext<Self>,
     ) -> bool {
         self.sample_rate = config.sample_rate;
         self.machine = Machine::new(config.sample_rate);
@@ -469,8 +479,8 @@ impl Vst3Plugin for Digicore {
         &[Vst3SubCategory::Instrument, Vst3SubCategory::Sampler];
 }
 
-nih_export_clap!(Digicore);
-nih_export_vst3!(Digicore);
+nice_export_clap!(Digicore);
+nice_export_vst3!(Digicore);
 #[cfg(target_os = "macos")]
 clap_wrapper::export_auv2!();
 

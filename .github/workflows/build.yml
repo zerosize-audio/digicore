@@ -242,7 +242,7 @@ jobs:
         run: |
           # 1000 fuzz runs of the firmware port against the original C++.
           cargo test --release -p digicore-fw --test equivalence -- --ignored
-          # Release builds only: the debug build installs nih-plug's own allocator.
+          # Release builds only: the debug build installs nice-plug's own allocator.
           (cd crates/plugin && cargo test --release --test no_alloc)
 
       - name: Install validators

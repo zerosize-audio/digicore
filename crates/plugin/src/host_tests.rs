@@ -1,7 +1,7 @@
-//! The plugin driven as a host would: initialised through nih-plug's `initialize`, then rendered
+//! The plugin driven as a host would: activated through nice-plug's `activate`, then rendered
 //! block by block with host events, transport and parameter values.
 //!
-//! nih-plug keeps parameter setters to its own wrappers, so a host moving a parameter is
+//! nice-plug keeps parameter setters to its own wrappers, so a host moving a parameter is
 //! simulated by swapping in parameters built with the new value ([`Host::set_params`]); the saved
 //! state is shared with the old ones.
 
@@ -24,7 +24,7 @@ struct Init {
     latency: Cell<u32>,
 }
 
-impl InitContext<Digicore> for Init {
+impl ActivateContext<Digicore> for Init {
     fn plugin_api(&self) -> PluginApi {
         PluginApi::Clap
     }
@@ -78,7 +78,7 @@ impl Host {
             process_mode: ProcessMode::Realtime,
         };
         let mut init = Init::default();
-        assert!(plugin.initialize(&layout, &config, &mut init));
+        assert!(plugin.activate(&layout, &config, &mut init));
         // The wrapper resets the smoothers to the parameter values when the plugin starts.
         reset_smoothers(&plugin.params);
         Self {
@@ -189,7 +189,7 @@ fn rms(x: &[f32]) -> f32 {
 }
 
 #[test]
-fn initialize_reports_the_machines_latency() {
+fn activation_reports_the_machines_latency() {
     let host = Host::new();
     assert!(host.latency > 0);
     assert_eq!(host.latency, host.plugin.machine.latency_samples());
@@ -335,9 +335,9 @@ fn notes_hold_their_pads() {
     host.run(0.5);
     host.event(NoteEvent::NoteOn {
         timing: 0,
-        voice_id: None,
-        channel: 0,
-        note: 38,
+        voice_id: VoiceID::Wildcard,
+        channel: Channel::Number(0),
+        key: Key::Number(38),
         velocity: 0.8,
     });
     host.block(BLOCK);
@@ -345,9 +345,9 @@ fn notes_hold_their_pads() {
     assert_eq!(host.plugin.shared.snapshot().pads, 0b10, "note 38 is pad 2");
     host.event(NoteEvent::NoteOff {
         timing: 0,
-        voice_id: None,
-        channel: 0,
-        note: 38,
+        voice_id: VoiceID::Wildcard,
+        channel: Channel::Number(0),
+        key: Key::Number(38),
         velocity: 0.0,
     });
     host.block(BLOCK);
@@ -363,9 +363,9 @@ fn saved_pad_notes_are_used_and_reset_releases_them() {
     host.block(BLOCK);
     host.event(NoteEvent::NoteOn {
         timing: 0,
-        voice_id: None,
-        channel: 0,
-        note: 67,
+        voice_id: VoiceID::Wildcard,
+        channel: Channel::Number(0),
+        key: Key::Number(67),
         velocity: 1.0,
     });
     host.block(BLOCK);
@@ -400,10 +400,16 @@ fn trigger_out_is_sent_as_the_saved_note() {
     host.run(2.0);
     // The firmware sends its own slice notes; the trigger note is separate and off by default.
     let trigger = |e: &&PluginNoteEvent<Digicore>| {
-        e.voice_id().is_none()
+        e.voice_id().is_none_or(|id| id == VoiceID::Wildcard)
             && matches!(
                 e,
-                NoteEvent::NoteOn { note: 127, .. } | NoteEvent::NoteOff { note: 127, .. }
+                NoteEvent::NoteOn {
+                    key: Key::Number(127),
+                    ..
+                } | NoteEvent::NoteOff {
+                    key: Key::Number(127),
+                    ..
+                }
             )
     };
     assert_eq!(host.events.sent.iter().filter(trigger).count(), 0);
@@ -413,17 +419,34 @@ fn trigger_out_is_sent_as_the_saved_note() {
     let sent = &host.events.sent;
     let ons = sent
         .iter()
-        .filter(|e| matches!(e, NoteEvent::NoteOn { note: 127, .. }))
+        .filter(|e| {
+            matches!(
+                e,
+                NoteEvent::NoteOn {
+                    key: Key::Number(127),
+                    ..
+                }
+            )
+        })
         .count();
     let offs = sent
         .iter()
-        .filter(|e| matches!(e, NoteEvent::NoteOff { note: 127, .. }))
+        .filter(|e| {
+            matches!(
+                e,
+                NoteEvent::NoteOff {
+                    key: Key::Number(127),
+                    ..
+                }
+            )
+        })
         .count();
     assert!(ons > 0, "trigger notes sent");
     assert!(ons.abs_diff(offs) <= 1, "{ons} on, {offs} off");
     assert!(
         sent.iter()
-            .all(|e| (e.timing() as usize) < BLOCK && matches!(e.channel(), Some(0)))
+            .all(|e| (e.timing() as usize) < BLOCK
+                && matches!(e.channel(), Some(Channel::Number(0))))
     );
 }
 

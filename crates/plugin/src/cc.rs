@@ -56,7 +56,7 @@ impl CcControl {
         }
     }
 
-    /// Handles a CC message. `value` is 0..=1 as nih-plug delivers it, `params` the current plain
+    /// Handles a CC message. `value` is 0..=1 as nice-plug delivers it, `params` the current plain
     /// values of each target's parameter (pads: 0 or 1). Returns `true` if the CC was consumed.
     pub fn on_cc(&mut self, shared: &Shared, cc: u8, value: f32, params: &[f32; TARGETS]) -> bool {
         let learn = shared.learn_target.load(Ordering::Relaxed);

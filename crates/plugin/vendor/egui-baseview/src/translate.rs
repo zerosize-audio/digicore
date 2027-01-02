@@ -10,27 +10,36 @@ pub(crate) fn translate_mouse_button(button: baseview::MouseButton) -> Option<eg
 pub(crate) fn translate_virtual_key(key: &keyboard_types::Key) -> Option<egui::Key> {
     use egui::Key;
     use keyboard_types::Key as K;
+    use keyboard_types::NamedKey;
 
     Some(match key {
-        K::ArrowDown => Key::ArrowDown,
-        K::ArrowLeft => Key::ArrowLeft,
-        K::ArrowRight => Key::ArrowRight,
-        K::ArrowUp => Key::ArrowUp,
+        K::Named(NamedKey::ArrowDown) => Key::ArrowDown,
+        K::Named(NamedKey::ArrowLeft) => Key::ArrowLeft,
+        K::Named(NamedKey::ArrowRight) => Key::ArrowRight,
+        K::Named(NamedKey::ArrowUp) => Key::ArrowUp,
 
-        K::Escape => Key::Escape,
-        K::Tab => Key::Tab,
-        K::Backspace => Key::Backspace,
-        K::Enter => Key::Enter,
+        K::Named(NamedKey::Escape) => Key::Escape,
+        K::Named(NamedKey::Tab) => Key::Tab,
+        K::Named(NamedKey::Backspace) => Key::Backspace,
+        K::Named(NamedKey::Enter) => Key::Enter,
 
-        K::Insert => Key::Insert,
-        K::Delete => Key::Delete,
-        K::Home => Key::Home,
-        K::End => Key::End,
-        K::PageUp => Key::PageUp,
-        K::PageDown => Key::PageDown,
+        K::Named(NamedKey::Insert) => Key::Insert,
+        K::Named(NamedKey::Delete) => Key::Delete,
+        K::Named(NamedKey::Home) => Key::Home,
+        K::Named(NamedKey::End) => Key::End,
+        K::Named(NamedKey::PageUp) => Key::PageUp,
+        K::Named(NamedKey::PageDown) => Key::PageDown,
 
-        K::Character(s) => match s.chars().next()? {
+        K::Character(s) => match s.chars().next()?.to_ascii_lowercase() {
             ' ' => Key::Space,
+            '-' => Key::Minus,
+            '+' => Key::Plus,
+            '=' => Key::Equals,
+            '.' => Key::Period,
+            ',' => Key::Comma,
+            '/' => Key::Slash,
+            ';' => Key::Semicolon,
+            ':' => Key::Colon,
             '0' => Key::Num0,
             '1' => Key::Num1,
             '2' => Key::Num2,
@@ -114,5 +123,18 @@ pub(crate) fn translate_cursor_icon(cursor: egui::CursorIcon) -> baseview::Mouse
         egui::CursorIcon::ResizeRow => baseview::MouseCursor::RowResize,
         egui::CursorIcon::ZoomIn => baseview::MouseCursor::ZoomIn,
         egui::CursorIcon::ZoomOut => baseview::MouseCursor::ZoomOut,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use keyboard_types::Key as K;
+
+    #[test]
+    fn typed_characters_map_to_egui_keys_including_punctuation() {
+        assert_eq!(translate_virtual_key(&K::Character("A".into())), Some(egui::Key::A));
+        assert_eq!(translate_virtual_key(&K::Character("-".into())), Some(egui::Key::Minus));
+        assert_eq!(translate_virtual_key(&K::Character(".".into())), Some(egui::Key::Period));
     }
 }

@@ -1,8 +1,8 @@
 //! PLAY: the hardware panel. Hero sample readout, slice row, the four knobs plus output, pads.
 
 use digicore_machine::{ClockView, SELECTOR_FUNCTIONS, UiSnapshot};
-use nih_plug::prelude::{Param, ParamSetter};
-use nih_plug_egui::egui::{self, Align2, Rect, Sense, Ui, vec2};
+use egui::{self, Align2, Rect, Sense, Ui, vec2};
+use nice_plug::prelude::{Param, ParamSetter};
 use zerosize_ui::{
     AmountSlider, Button, Capsule, Knob, KnobStyle, Label, LevelMeter, Mark, NavHit, Pad, PadState,
     Readout, Segment, Skin, SliceRow, Step, Type, nav_switch, patch_stepper,
@@ -386,7 +386,7 @@ fn knobs(ui: &mut Ui, gui: &Gui, setter: &ParamSetter, snap: &UiSnapshot) {
             let mut v = fine(param);
             let before = v;
             let format = |v: i32| {
-                let db = nih_plug::util::gain_to_db(fine_plain(param, v));
+                let db = nice_plug::util::gain_to_db(fine_plain(param, v));
                 if db <= -59.95 {
                     "-INF".to_string()
                 } else if db.abs() < 0.05 {

@@ -3,8 +3,8 @@
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 
-use nih_plug::prelude::{Param, ParamSetter};
-use nih_plug_egui::egui::{self, Ui};
+use egui::{self, Ui};
+use nice_plug::prelude::{Param, ParamSetter};
 use zerosize_ui::{Button, Label, Link, NumberField, Readout, Switch, body, note, settings_row};
 
 use super::{at, enum_switch, header, rect};

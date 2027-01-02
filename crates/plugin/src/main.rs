@@ -3,8 +3,8 @@
 //! `cargo run --release --bin digicore-standalone -- --help`
 
 use digicore_plugin::Digicore;
-use nih_plug::prelude::*;
+use nice_plug::prelude::*;
 
 fn main() {
-    nih_export_standalone::<Digicore>();
+    nice_export_standalone::<Digicore>();
 }

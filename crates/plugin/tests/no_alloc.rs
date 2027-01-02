@@ -3,7 +3,7 @@
 //! A counting allocator wraps the system one for this test binary. Allocations made while
 //! `GUARD` is set on the current thread are counted, and the test fails if there are any.
 //!
-//! Release builds only: in debug builds nih-plug installs its own allocation checker as the
+//! Release builds only: in debug builds nice-plug installs its own allocation checker as the
 //! global allocator. CI runs `cargo test --release --test no_alloc`.
 #![cfg(not(debug_assertions))]
 #![allow(
