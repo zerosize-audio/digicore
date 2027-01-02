@@ -1,4 +1,4 @@
-//! The editor (PLAY, BANK, SEQUENCE and SETUP pages).
+//! The editor (PLAY, BANK, SEQUENCE, XMOD and SETUP pages).
 //!
 //! Keyboard, while no text field has focus: keys 1-8 or A S D F G H J K hold pads 1-8.
 
@@ -66,11 +66,18 @@ pub enum Page {
     Play,
     Bank,
     Sequence,
+    Xmod,
     Setup,
 }
 
 impl Page {
-    pub const ALL: [Page; 4] = [Page::Play, Page::Bank, Page::Sequence, Page::Setup];
+    pub const ALL: [Page; 5] = [
+        Page::Play,
+        Page::Bank,
+        Page::Sequence,
+        Page::Xmod,
+        Page::Setup,
+    ];
 
     /// Position in [`Page::ALL`].
     #[must_use]
@@ -84,6 +91,7 @@ impl Page {
             Page::Play => "PLAY",
             Page::Bank => "BANK",
             Page::Sequence => "SEQUENCE",
+            Page::Xmod => "XMOD",
             Page::Setup => "SETUP",
         }
     }
@@ -262,6 +270,7 @@ fn update(ui: &mut egui::Ui, setter: &ParamSetter, gui: &mut Gui) {
                 Page::Play => mouse = pages::play::show(ui, gui, setter, &snap),
                 Page::Bank => pages::bank::show(ui, gui, &snap),
                 Page::Sequence => pages::sequence::show(ui, gui, &snap),
+                Page::Xmod => pages::xmod(ui, gui),
                 Page::Setup => pages::setup::show(ui, gui, setter),
             }
             nav_bar(ui, gui);
@@ -391,6 +400,6 @@ mod tests {
     fn page_titles_are_distinct() {
         let mut titles: Vec<_> = Page::ALL.iter().map(|p| p.title()).collect();
         titles.dedup();
-        assert_eq!(titles.len(), 4);
+        assert_eq!(titles.len(), Page::ALL.len());
     }
 }

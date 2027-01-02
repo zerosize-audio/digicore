@@ -11,9 +11,11 @@ use nih_plug_egui::egui::{
     Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2, ViewportId, ViewportInfo, vec2,
 };
 use zerosize_ui::window::GRIP;
+use zerosize_xmod::{Address, Format, Panel, Studio};
 
 use super::*;
 use crate::shared::CC_WRITE_BACK;
+use crate::xmod::Seat;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Call {
@@ -588,7 +590,55 @@ fn the_tab_bar_switches_pages() {
     ed.frame(Vec::new());
     ed.click(Pos2::new(1210.0, 924.0));
     assert_eq!(ed.gui.page, Page::Setup);
-    ed.click(Pos2::new(427.0, 924.0));
+    ed.click(Pos2::new(329.0, 924.0));
     assert_eq!(ed.gui.page, Page::Bank);
     assert_eq!(ed.host.take(), Vec::new());
+}
+
+/// Both synths are on the page, and the route between them.
+#[test]
+fn the_xmod_page_shows_the_synths_and_a_route() {
+    let mut ed = Editor::new();
+    let studio = Studio::loopback();
+    let other = Seat::default();
+    let format = Format {
+        host_rate: 48_000.0,
+        engine_rate: 48_000.0,
+        host_buffer: 512,
+        engine_buffer: 512,
+    };
+    for seat in [&ed.params().xmod, &other] {
+        seat.use_studio(studio.clone());
+        seat.prepare(format, false);
+    }
+    let [here, there] = [&ed.params().xmod, &other].map(|seat| seat.panel().unwrap());
+    let port = |panel: &Panel, port: &str| Address {
+        instance: panel.id(),
+        port: port.to_owned(),
+    };
+    let (from, to) = (port(&there, "slice_now"), port(&here, "filter"));
+    here.connect(from, to, 0.5).unwrap();
+    [&here, &there].into_iter().for_each(Panel::tick);
+    ed.gui.page = Page::Xmod;
+    let mut words = String::new();
+    for _ in 0..3 {
+        words.clear();
+        for clipped in &ed.run(1.0, None, Vec::new()).shapes {
+            collect(&clipped.shape, &mut words);
+        }
+    }
+    for want in [here.name(), there.name(), "FILTER".into(), "SLICE".into()] {
+        let want: String = want.split_whitespace().collect();
+        assert!(words.contains(&want), "{want} is not in {words}");
+    }
+    assert_eq!(ed.host.take(), Vec::new());
+}
+
+fn collect(shape: &egui::Shape, words: &mut String) {
+    match shape {
+        // Spaced lettering is one text for each letter.
+        egui::Shape::Text(text) => words.extend(text.galley.text().split_whitespace()),
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, words)),
+        _ => {}
+    }
 }

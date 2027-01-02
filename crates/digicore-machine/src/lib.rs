@@ -17,6 +17,9 @@ use digicore_dac::{AnalogStage, Dac};
 use digicore_fw::{AudioBank, Firmware, SETTINGS_PAGE, VirtualIo};
 
 pub use digicore_dac::DacMode;
+pub use digicore_fw::{
+    CHANCE_STEPS, FILTER_STEPS, FOLD_STEPS, Offsets, STRETCH_STEPS_Q8, Signals, VOLUME_STEPS,
+};
 pub use snapshot::{ClockView, SELECTOR_FUNCTIONS, UiSnapshot};
 pub use sync::{RandomMode, Resync, SyncMode, SyncOptions, Transport, WhenStopped, locked_seed};
 
@@ -99,6 +102,24 @@ pub struct MidiOut {
     pub data1: u8,
     pub data2: u8,
 }
+
+/// What other synths plug into the machine while it renders a block.
+pub trait Patchbay {
+    /// What to add while this sample is produced. `None` if nothing is plugged in.
+    fn offsets(&self, _frame: usize) -> Option<Offsets> {
+        None
+    }
+
+    /// The firmware after a tick that belongs to this sample. Ask for the signals only if somebody
+    /// listens. `trigger` is the trigger output.
+    fn hear(&mut self, _frame: usize, _trigger: bool, _signals: impl Fn() -> Signals) {}
+
+    /// The firmware starts (velocity > 0) or ends the note of a slice.
+    fn slice(&mut self, _frame: usize, _note: u8, _velocity: u8) {}
+}
+
+/// Nothing is plugged in.
+impl Patchbay for () {}
 
 /// The firmware's four-pad key combos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -399,6 +420,12 @@ impl Machine {
         self.dac.set_filter_vol(i.filter_vol);
     }
 
+    /// Moves the Filter/Vol pot alone, until the next [`Machine::set_inputs`]. The inputs keep what
+    /// they were set to.
+    pub fn move_filter_vol(&mut self, x: f32) {
+        self.dac.set_filter_vol(x);
+    }
+
     /// MIDI notes for pads 1-8 (default 36 38 40 41 43 45 47 48). Changing them releases the
     /// pads held by MIDI; setting the same notes again (as a host does every block) keeps them.
     pub fn set_pad_notes(&mut self, notes: [u8; 8]) {
@@ -599,6 +626,17 @@ impl Machine {
     /// Renders one block of mono output; MIDI the firmware sends goes to `midi_out` with the
     /// offset of the sample being produced.
     pub fn process_with_midi(&mut self, out: &mut [f32], midi_out: &mut impl FnMut(MidiOut)) {
+        self.process_with(out, midi_out, &mut ());
+    }
+
+    /// The same with other synths plugged in. What they add is gone after the block.
+    pub fn process_with(
+        &mut self,
+        out: &mut [f32],
+        midi_out: &mut impl FnMut(MidiOut),
+        bay: &mut impl Patchbay,
+    ) {
+        let mut moved = false;
         self.dac.begin_block();
         let mut i = 0;
         if let Some(s) = self.carry.take()
@@ -611,6 +649,10 @@ impl Machine {
         let cut_at = self.declick_armed.then_some(i);
         self.declick_armed = false;
         while i < out.len() {
+            if let Some(offsets) = bay.offsets(i) {
+                self.fw.set_offsets(offsets);
+                moved = true;
+            }
             let level = self.step();
             if !self.io.midi.is_empty() {
                 for m in self.io.midi.as_slice() {
@@ -620,10 +662,13 @@ impl Machine {
                         data1: m.data1,
                         data2: m.data2,
                     });
+                    let velocity = if m.status & 0xf0 == 0x90 { m.data2 } else { 0 };
+                    bay.slice(i, m.data1, velocity);
                 }
                 self.io.midi.clear();
             }
             let trigger = self.io.trigger();
+            bay.hear(i, trigger, || self.fw.signals());
             if trigger != self.trigger {
                 self.trigger = trigger;
                 if let Some(note) = self.trigger_note {
@@ -643,6 +688,9 @@ impl Machine {
                     self.carry = Some(s);
                 }
             }
+        }
+        if moved {
+            self.fw.set_offsets(Offsets::default());
         }
         self.declick(out, cut_at);
         for s in out.iter() {

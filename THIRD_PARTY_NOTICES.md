@@ -49,6 +49,8 @@ egui's own bundled fonts are not included in the build.
 | [egui-baseview](https://github.com/BillyDM/egui-baseview) | MIT | Patched copy in `crates/plugin/vendor/egui-baseview` |
 | [egui](https://github.com/emilk/egui) | MIT OR Apache-2.0 | Immediate-mode GUI |
 | [zerosize-ui](https://github.com/zerosize-audio/ui) | MIT OR Apache-2.0 | The editor's controls and type (Zerosize Audio's control kit for egui) |
+| [zerosize-xmod](https://github.com/zerosize-audio/mod) | MIT OR Apache-2.0 | The XMOD page and the routes between synths |
+| [iceoryx2](https://github.com/eclipse-iceoryx/iceoryx2) | MIT OR Apache-2.0 | Shared memory between synths, used through zerosize-xmod |
 | [Symphonia](https://github.com/pdeljanov/Symphonia) | MPL-2.0 | Audio file decoding for sample import, used unmodified; source at the link |
 | [zstd](https://github.com/gyscos/zstd-rs) | MIT (libzstd: BSD-3-Clause) | Compresses the bank saved with a project |
 | [rfd](https://github.com/PolyMeilex/rfd) | MIT | File dialogs |

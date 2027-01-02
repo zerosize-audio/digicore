@@ -39,9 +39,13 @@ impl InitContext<Digicore> for Init {
 }
 
 #[derive(Default)]
-struct Events {
+pub struct Events {
     queue: VecDeque<PluginNoteEvent<Digicore>>,
     sent: Vec<PluginNoteEvent<Digicore>>,
+    /// Where the song is, if the host says so.
+    pub song: Option<i64>,
+    /// What the plugin told the host since the start.
+    pub latency: Option<u32>,
 }
 
 impl HostEvents for Events {
@@ -52,15 +56,23 @@ impl HostEvents for Events {
     fn send_event(&mut self, event: PluginNoteEvent<Digicore>) {
         self.sent.push(event);
     }
+
+    fn song(&self) -> Option<i64> {
+        self.song
+    }
+
+    fn set_latency(&mut self, samples: u32) {
+        self.latency = Some(samples);
+    }
 }
 
 /// A plugin instance and the host around it.
-struct Host {
-    plugin: Digicore,
-    events: Events,
-    playing: bool,
+pub struct Host {
+    pub plugin: Digicore,
+    pub events: Events,
+    pub playing: bool,
     ppq: f64,
-    latency: u32,
+    pub latency: u32,
 }
 
 impl Host {
@@ -69,7 +81,7 @@ impl Host {
     }
 
     /// Initialises `plugin` as a host does before the first block.
-    fn with(mut plugin: Digicore) -> Self {
+    pub fn with(mut plugin: Digicore) -> Self {
         let layout = Digicore::AUDIO_IO_LAYOUTS[0];
         let config = BufferConfig {
             sample_rate: RATE,
@@ -90,13 +102,35 @@ impl Host {
         }
     }
 
-    fn state(&self) -> std::sync::RwLockWriteGuard<'_, PersistedState> {
+    pub fn state(&self) -> std::sync::RwLockWriteGuard<'_, PersistedState> {
         self.plugin.params.state.write().unwrap()
     }
 
     /// Queues a host event; `timing` is its sample in the next block.
     fn event(&mut self, event: PluginNoteEvent<Digicore>) {
         self.events.queue.push_back(event);
+    }
+
+    /// Presses a key (velocity > 0) or lets it go at this sample of the next block.
+    pub fn note(&mut self, timing: u32, note: u8, velocity: u8) {
+        let (voice_id, channel, velocity) = (None, 0, f32::from(velocity) / 127.0);
+        self.event(if velocity > 0.0 {
+            NoteEvent::NoteOn {
+                timing,
+                voice_id,
+                channel,
+                note,
+                velocity,
+            }
+        } else {
+            NoteEvent::NoteOff {
+                timing,
+                voice_id,
+                channel,
+                note,
+                velocity,
+            }
+        });
     }
 
     fn cc(&mut self, cc: u8, value: f32) {
@@ -109,7 +143,7 @@ impl Host {
     }
 
     /// Renders one block of `len` samples and returns the left and right channels.
-    fn block(&mut self, len: usize) -> (Vec<f32>, Vec<f32>) {
+    pub fn block(&mut self, len: usize) -> (Vec<f32>, Vec<f32>) {
         let mut left = vec![f32::NAN; len];
         let mut right = vec![f32::NAN; len];
         let transport = Transport {
@@ -128,12 +162,15 @@ impl Host {
             {
                 self.ppq += len as f64 * PPQ_PER_SAMPLE;
             }
+            if let Some(song) = &mut self.events.song {
+                *song += i64::try_from(len).unwrap();
+            }
         }
         (left, right)
     }
 
     /// Renders `seconds` in standard blocks and returns the left channel.
-    fn run(&mut self, seconds: f32) -> Vec<f32> {
+    pub fn run(&mut self, seconds: f32) -> Vec<f32> {
         #[allow(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -149,12 +186,13 @@ impl Host {
 
     /// The host moves parameters: `edit` gets fresh default parameters to change. The saved
     /// state, the settings page and the editor state carry over.
-    fn set_params(&mut self, edit: impl FnOnce(&mut DigicoreParams)) {
+    pub fn set_params(&mut self, edit: impl FnOnce(&mut DigicoreParams)) {
         let old = &self.plugin.params;
         let mut p = DigicoreParams {
             state: old.state.clone(),
             settings_page: old.settings_page.clone(),
             editor_state: old.editor_state.clone(),
+            xmod: old.xmod.clone(),
             ..DigicoreParams::default()
         };
         edit(&mut p);
@@ -163,7 +201,7 @@ impl Host {
     }
 
     fn inputs(&self) -> digicore_machine::Inputs {
-        self.plugin.machine.inputs()
+        self.plugin.rack.machine.inputs()
     }
 
     fn override_of(&self, target: CcTarget) -> Option<f32> {
@@ -178,7 +216,7 @@ fn reset_smoothers(p: &DigicoreParams) {
     p.filter_vol.smoothed.reset(p.filter_vol.value());
 }
 
-fn unit(name: &str, value: f32) -> FloatParam {
+pub fn unit(name: &str, value: f32) -> FloatParam {
     FloatParam::new(name, value, FloatRange::Linear { min: 0.0, max: 1.0 })
 }
 
@@ -192,7 +230,7 @@ fn rms(x: &[f32]) -> f32 {
 fn initialize_reports_the_machines_latency() {
     let host = Host::new();
     assert!(host.latency > 0);
-    assert_eq!(host.latency, host.plugin.machine.latency_samples());
+    assert_eq!(host.latency, host.plugin.rack.machine.latency_samples());
 }
 
 #[test]
@@ -388,9 +426,9 @@ fn events_split_the_block_at_their_sample() {
         cc: 21,
         value: 0.5,
     });
-    let before = host.plugin.machine.tick();
+    let before = host.plugin.rack.machine.tick();
     host.block(BLOCK);
-    assert!(host.plugin.machine.tick() > before);
+    assert!(host.plugin.rack.machine.tick() > before);
     assert!((host.inputs().knob_a - 0.5).abs() < 1e-6);
 }
 
@@ -475,7 +513,7 @@ fn state_survives_save_and_load() {
         "nothing saved until the firmware writes its settings"
     );
     // The firmware writes its settings page (as a save on the box does).
-    let mut page = a.plugin.machine.settings();
+    let mut page = a.plugin.rack.machine.settings();
     page[10] ^= 0x55;
     a.plugin
         .shared
@@ -483,8 +521,11 @@ fn state_survives_save_and_load() {
         .unwrap();
     a.run(0.1);
     let page = a.plugin.params.settings_page.lock().unwrap().clone();
-    assert_eq!(page.as_slice(), a.plugin.machine.settings().as_slice());
-    assert_eq!(page[10], Digicore::default().machine.settings()[10] ^ 0x55);
+    assert_eq!(page.as_slice(), a.plugin.rack.machine.settings().as_slice());
+    assert_eq!(
+        page[10],
+        Digicore::default().rack.machine.settings()[10] ^ 0x55
+    );
 
     // The host saves the persisted fields and loads them into a new instance.
     let fields = a.plugin.params.serialize_fields();
@@ -495,7 +536,7 @@ fn state_survives_save_and_load() {
     assert_eq!(b.plugin.shared.bank.read().unwrap().samples, bank.samples);
     b.run(0.1);
     assert_eq!(b.plugin.shared.snapshot().sample_count, 3);
-    assert_eq!(b.plugin.machine.settings().as_slice(), page.as_slice());
+    assert_eq!(b.plugin.rack.machine.settings().as_slice(), page.as_slice());
     let s = b.state();
     assert_eq!(s.pad_notes, [50, 51, 52, 53, 54, 55, 56, 57]);
     assert_eq!(s.trigger_note, Some(42));
@@ -521,8 +562,8 @@ fn a_wrong_size_settings_page_is_ignored() {
     *plugin.params.settings_page.lock().unwrap() = vec![1, 2, 3];
     let host = Host::with(plugin);
     assert_eq!(
-        host.plugin.machine.settings(),
-        Digicore::default().machine.settings()
+        host.plugin.rack.machine.settings(),
+        Digicore::default().rack.machine.settings()
     );
 }
 

@@ -77,6 +77,22 @@ A CC takes over its control until the parameter moves again (automation or the m
 
 ![The SETUP page](docs/media/setup.png)
 
+### XMOD
+
+The XMOD page connects digicore to every other synth with [XMOD](https://github.com/zerosize-audio/mod) that runs on the same computer, also in another DAW, and to other instances of digicore. It shows them all, with everything that each one sends and takes.
+
+Press **+ ROUTE** to connect a source to a destination. What arrives is added where the firmware reads a value. The knobs, the saved settings and the bank know nothing of it, and without routes the sound is the same to the last bit.
+
+- **digicore sends** its slices as notes, the trigger output, the gate, retriggers, which slice plays, and how far the head is in the slice and in the loop. A break can play another synth, or move its filter in time with the drums.
+- **digicore takes** speed, scratch, slice, sample, stretch, filter, fold, volume, gate length and the five chances (jump, retrig, gate, reverse, tunnel), and outside the firmware the Filter/Vol pot and the output. It takes notes too, which hold the pads like notes from your DAW.
+- **digicore doesn't take** the selector and its two knobs, because they mean something else in each position and what they set is saved. Each of their meanings is a destination instead.
+
+Most of the firmware's own values move in steps, as they do under its knobs. Slice and sample change when the next slice starts.
+
+Routes are saved with the project. Four macros, which your DAW can automate, are sources for all synths.
+
+While a route moves digicore, it adds a little latency, a host buffer and 4 ms, and reports it to your DAW, so notes, slices and modulation are all on time when the song plays. Played live, it answers that much later. Without such a route nothing changes. Routes in a loop, such as two synths that move each other, stay about a buffer late, and the page shows it. Logic Pro and GarageBand may need the plugin reloaded after the first route is added or the last one removed.
+
 ## Building
 
 You need Rust 1.97 or newer. The plugin is its own Cargo workspace in `crates/plugin`:

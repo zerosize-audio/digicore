@@ -15,6 +15,7 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use digicore_machine::{
@@ -24,6 +25,8 @@ use digicore_machine::{
 use digicore_plugin::cc::CcControl;
 use digicore_plugin::params::CcTarget;
 use digicore_plugin::shared::Shared;
+use digicore_plugin::xmod::{MAX_CHUNK, Rack, Seat, Wiring};
+use zerosize_xmod::{Address, Clock, Format, Note, Studio};
 
 struct Counting;
 
@@ -63,6 +66,9 @@ static ALLOC: Counting = Counting;
 
 /// Runs `f` and returns how many allocations it made on this thread.
 fn allocations(f: impl FnOnce()) -> usize {
+    // The count is for one test at a time.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().expect("no test fails while it counts");
     COUNT.store(0, Ordering::Relaxed);
     GUARD.with(|g| g.set(true));
     f();
@@ -189,4 +195,78 @@ fn the_audio_path_does_not_allocate() {
     assert!(back.iter().all(Option::is_some));
     assert!(midi > 0);
     drop(garbage);
+}
+
+/// The same with XMOD: two synths that move each other and play each other's pads.
+#[test]
+fn the_audio_path_with_xmod_does_not_allocate() {
+    let format = Format {
+        host_rate: 48_000.0,
+        engine_rate: 48_000.0,
+        host_buffer: 512,
+        engine_buffer: MAX_CHUNK,
+    };
+    let studio = Studio::loopback();
+    let mut synths = [(); 2].map(|()| {
+        let seat = Seat::default();
+        seat.use_studio(studio.clone());
+        seat.prepare(format, false);
+        let mut machine = Machine::new(48_000.0);
+        machine.set_bank(&bank()).expect("valid bank");
+        let transport = Transport {
+            playing: true,
+            ..Transport::default()
+        };
+        machine.set_transport(&transport, SyncOptions::default());
+        (seat, Wiring::default(), Rack::new(machine))
+    });
+    let panels = [0, 1].map(|i| synths[i].0.panel().expect("the host has started it"));
+    let port = |i: usize, port: &str| Address {
+        instance: panels[i].id(),
+        port: port.to_owned(),
+    };
+    for panel in panels.iter().cycle().take(4) {
+        panel.tick();
+    }
+    for (from, to, depth) in [
+        ("slice_now", "speed", 7.0),
+        ("position", "filter_vol", -0.4),
+        ("loop_position", "sample", 1.0),
+        ("xmod.audio", "scratch", 0.5),
+        ("slices", "xmod.notes", 1.0),
+    ] {
+        for (a, b) in [(0, 1), (1, 0)] {
+            panels[b]
+                .connect(port(a, from), port(b, to), depth)
+                .expect("both ports are there");
+        }
+    }
+    let [mut left, mut right] = [[0.0f32; 512]; 2];
+    let (mut n, mut notes) = (0, 0);
+    for block in 0..400 {
+        let clock = Clock {
+            song: f64::from(block) * 512.0,
+            playing: true,
+            tempo: 120.0,
+        };
+        for ((seat, wiring, rack), panel) in synths.iter_mut().zip(&panels) {
+            panel.tick();
+            n += allocations(|| {
+                seat.follow(wiring);
+                let engine = wiring.engine.as_mut().expect("it was posted");
+                let machine = &mut rack.machine;
+                engine.notes(clock, 512, |note| {
+                    notes += 1;
+                    match note {
+                        Note::On { key, .. } => machine.note(key, 100),
+                        Note::Off { key, .. } => machine.note(key, 0),
+                    }
+                });
+                let out = [&mut left[..], &mut right[..]];
+                engine.render(rack, clock, &[], [0.0; 4], out);
+            });
+        }
+    }
+    assert!(notes > 0, "notes came through");
+    assert_eq!(n, 0, "allocations on the audio path");
 }

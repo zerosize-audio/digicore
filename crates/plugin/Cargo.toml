@@ -33,6 +33,10 @@ nih_plug = { git = "https://github.com/robbert-vdh/nih-plug", rev = "de421011f41
 nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683", default-features = false, features = ["opengl"] }
 # The Zerosize Audio control kit the editor is drawn with (MIT OR Apache-2.0); Cargo.lock pins the commit.
 zerosize-ui = { git = "https://github.com/zerosize-audio/ui.git", branch = "main" }
+# XMOD: modulation between all Zerosize synths (MIT OR Apache-2.0).
+zerosize-xmod = { git = "https://github.com/zerosize-audio/mod.git", branch = "dev/relaxed-archimedes-pn995o" }
+zerosize-xmod-link = { git = "https://github.com/zerosize-audio/mod.git", branch = "dev/relaxed-archimedes-pn995o" }
+zerosize-xmod-ui = { git = "https://github.com/zerosize-audio/mod.git", branch = "dev/relaxed-archimedes-pn995o" }
 # The bank saved with the project: zstd-compressed, base64.
 zstd = "0.14.5"
 base64 = "0.23.1"

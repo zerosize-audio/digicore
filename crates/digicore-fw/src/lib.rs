@@ -49,7 +49,10 @@ pub use controls::{
     Button, KNOB_STARTUP, Knob, Led, LedArray, SEQUENCER_STEPS, Sequencer, TriggerOut,
 };
 pub use filter::{LPF_MAX, Lpf};
-pub use firmware::{DEFAULT_MIDI_NOTES, Firmware, FirmwareView, LoopState, SETTINGS_PAGE};
+pub use firmware::{
+    CHANCE_STEPS, DEFAULT_MIDI_NOTES, FILTER_STEPS, FOLD_STEPS, Firmware, FirmwareView, LoopState,
+    Offsets, SETTINGS_PAGE, STRETCH_STEPS_Q8, Signals, VOLUME_STEPS,
+};
 pub use io::{
     AUDIO_PIN, BEAT_LED_PIN, LED_PIN_BASE, MIDI_QUEUE, MidiMessage, MidiOutbox, RGB_PIN,
     TRIGGER_PIN, VirtualIo,

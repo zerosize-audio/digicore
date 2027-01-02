@@ -1,4 +1,4 @@
-//! The four pages, laid out on the editor's fixed 1280 × 960 point canvas with the zerosize-ui
+//! The pages, laid out on the editor's fixed 1280 × 960 point canvas with the zerosize-ui
 //! kit (see `examples/snapshot.rs` there for the reference layouts).
 
 pub mod bank;
@@ -8,7 +8,9 @@ pub mod setup;
 
 use nih_plug::prelude::{EnumParam, Param, ParamSetter};
 use nih_plug_egui::egui::{self, Rect, Response, Ui, UiBuilder, vec2};
-use zerosize_ui::metrics;
+use zerosize_ui::{Header, metrics};
+
+use crate::ui::Gui;
 
 /// Steps a continuous parameter takes on a kit knob (the knob edits integers).
 pub const FINE: i32 = 1000;
@@ -36,6 +38,14 @@ pub fn header<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         })
         .inner
     })
+}
+
+/// XMOD: routes between digicore and the other synths on this computer.
+pub fn xmod(ui: &mut Ui, gui: &Gui) {
+    let seat = &gui.ctx.params.xmod;
+    let content = metrics::content_rect(ui.max_rect());
+    Header::new("DIGICORE").show(ui, |ui| seat.readouts(ui), |ui| seat.tools(ui));
+    seat.show(ui, content);
 }
 
 /// A continuous parameter on the fine integer scale of a kit knob.

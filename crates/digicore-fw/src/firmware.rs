@@ -11,8 +11,12 @@
 //! marked as such.
 
 mod ext;
+mod patchbay;
 
 pub use ext::FirmwareView;
+pub use patchbay::{
+    CHANCE_STEPS, FILTER_STEPS, FOLD_STEPS, Offsets, STRETCH_STEPS_Q8, Signals, VOLUME_STEPS,
+};
 
 use crate::bank::{AudioBank, FLASH_SECTOR_SIZE};
 use crate::clock_sync::{ClockEvent, ClockEventType, ClockSource, ClockSync};
@@ -243,6 +247,9 @@ pub struct Firmware {
     /// Last BREAK knob value (selector 1, knob B), for display; not in upstream.
     break_knob: u16,
     booted: bool,
+    /// What other synths add, and the sample offset that plays now; not in upstream.
+    offsets: Offsets,
+    sample_moved: i32,
     lp: LoopState,
 }
 
@@ -360,6 +367,8 @@ impl Firmware {
             usb_last_note: -1,
             break_knob: 0,
             booted: false,
+            offsets: Offsets::default(),
+            sample_moved: 0,
             lp: LoopState::default(),
         }
     }
@@ -622,8 +631,10 @@ impl Firmware {
             .start_phase_q32
             .wrapping_add(u64::from(grain.age).wrapping_mul(grain.phase_inc_q32));
         *mixed = mixed.wrapping_add(
-            i32::from(self.read_interpolated_stretch_sample(self.sample, grain_phase))
-                .wrapping_mul(weight as i32),
+            i32::from(
+                self.read_interpolated_stretch_sample(self.sample, self.read_phase(grain_phase)),
+            )
+            .wrapping_mul(weight as i32),
         );
     }
 
@@ -685,7 +696,7 @@ impl Firmware {
 
     // upstream: src/main.cpp:542
     fn update_timestretch_state(&mut self) {
-        let target_stretch_q8 = self.stretch_q8;
+        let target_stretch_q8 = self.stretch();
         if target_stretch_q8 < STRETCH_Q8_BYPASS {
             if self.timestretch_active {
                 self.sync_phase_sample_from_timestretch();
@@ -718,12 +729,14 @@ impl Firmware {
     // upstream: src/main.cpp:571
     fn sync_timestretch_sample_selection(&mut self) {
         let sample_count = self.bank.sample_count();
-        if sample_count == 0 || self.sample_set == self.sample_change {
+        if sample_count == 0
+            || (self.sample_set == self.sample_change && self.sample_steps() == self.sample_moved)
+        {
             return;
         }
         self.sample_set = (u32::from(self.sample_change) % sample_count) as u16;
         self.sample_change = self.sample_set;
-        self.sample = self.sample_set;
+        self.sample = self.moved_sample(u32::from(self.sample_set), sample_count);
         self.sample_add = 0;
         self.refresh_sample_timing(self.sample);
         self.timestretch_phase_q32 = Self::wrap_stretch_phase(
@@ -866,9 +879,7 @@ impl Firmware {
             self.beat_onset = false;
         }
 
-        self.playback_phase_q32 = self
-            .playback_phase_q32
-            .wrapping_add(self.playback_effective_increment_q32);
+        self.playback_phase_q32 = self.playback_phase_q32.wrapping_add(self.playback_step());
         let audio_tick = self.playback_phase_q32 >= PHASE_ONE;
         if audio_tick {
             self.playback_phase_q32 -= PHASE_ONE;
@@ -926,7 +937,7 @@ impl Firmware {
         self.noise_gate_val = self.noise_gate_val.wrapping_add(1);
         if (self.noise_gate_val < 10) && (self.noise_gate_fade > 0) {
             self.noise_gate_fade -= 1;
-        } else if self.noise_gate_val > self.noise_gate_thresh_use
+        } else if u32::from(self.noise_gate_val) > self.gate_length()
             && self.noise_gate_val.is_multiple_of(100)
             && self.noise_gate_fade < 8
         {
@@ -997,7 +1008,9 @@ impl Firmware {
                         self.button_on2 = i;
                     }
                 }
-            } else if self.randint(0, 254) < i32::from(self.probability_retrig) {
+            } else if self.randint(0, 254)
+                < i32::from(Self::chance(self.probability_retrig, self.offsets.retrig))
+            {
                 self.btn_retrig = true;
             }
         } else if self.button_on == NUM_BUTTONS || self.button_on2 == NUM_BUTTONS {
@@ -1056,9 +1069,13 @@ impl Firmware {
     fn beat_onset_step(&mut self, io: &mut VirtualIo) {
         let mut do_switch_heads = true;
         let count = self.bank.sample_count();
+        let tunnel = Self::chance(self.probability_tunnel, self.offsets.tunnel);
+        let jump = Self::chance(self.probability_jump, self.offsets.jump);
+        let gate = Self::chance(self.probability_gate, self.offsets.gate_chance);
+        let reverse = Self::chance(self.probability_direction, self.offsets.reverse);
 
-        if self.probability_tunnel > 0 {
-            if self.randint(0, 255) < i32::from(self.probability_tunnel) {
+        if tunnel > 0 {
+            if self.randint(0, 255) < i32::from(tunnel) {
                 self.sample_add = self.randint(0, count.wrapping_sub(1) as i32) as u16;
             } else {
                 self.sample_add = 0;
@@ -1069,7 +1086,8 @@ impl Firmware {
         if self.sample_set != self.sample_change {
             self.sample_set = self.sample_change;
         }
-        self.sample = ((u32::from(self.sample_set) + u32::from(self.sample_add)) % count) as u16;
+        let sample = (u32::from(self.sample_set) + u32::from(self.sample_add)) % count;
+        self.sample = self.moved_sample(sample, count);
         self.refresh_sample_timing(self.sample);
 
         self.beat_onset = false;
@@ -1084,13 +1102,13 @@ impl Firmware {
         }
 
         // random jumps
-        if self.probability_jump > 0 && self.randint(0, 255) < i32::from(self.probability_jump) {
+        if jump > 0 && self.randint(0, 255) < i32::from(jump) {
             self.select_beat = self.randint(0, i32::from(self.sample_beats) - 1) as u16;
         }
 
         // random gate
-        if self.probability_gate > 0 {
-            if self.randint(0, 255) < i32::from(self.probability_gate) {
+        if gate > 0 {
+            if self.randint(0, 255) < i32::from(gate) {
                 let r = self.randint(800, 1000) as u32;
                 self.noise_gate_thresh_use =
                     (self.sample_frames_per_slice.wrapping_mul(r) / 1000) as u16;
@@ -1116,7 +1134,7 @@ impl Firmware {
                 % u32::from(self.sample_beats)) as u16;
             self.sequencer.record(self.select_beat as u8);
         }
-        let note = self.midi_notes_set[usize::from(self.select_beat % 8)];
+        let note = self.midi_notes_set[usize::from(self.played_beat() % 8)];
         self.usb_midi_note_on(io, note, 127);
 
         if do_switch_heads {
@@ -1124,17 +1142,17 @@ impl Firmware {
             self.phase_xfade = 1 << HEAD_SHIFT;
         }
         let head = usize::from(self.phase_head);
-        self.phase_sample[head] = u32::from(self.select_beat)
+        self.phase_sample[head] = u32::from(self.played_beat())
             .wrapping_mul(self.sample_frames_per_slice << FLAG_HALF_TIME);
 
         // random direction for the new head
-        if self.probability_direction > 0 {
+        if reverse > 0 {
             let r1 = self.randint(0, 255) as u8;
             if self.direction[head] == self.base_direction {
-                if r1 < self.probability_direction {
+                if r1 < reverse {
                     self.direction[head] = !self.base_direction;
                 }
-            } else if r1 > self.probability_direction {
+            } else if r1 > reverse {
                 self.direction[head] = self.base_direction;
             }
         } else {
@@ -1159,7 +1177,7 @@ impl Firmware {
         if self.retrig_filter > 0 {
             self.retrig_filter -= 1;
         }
-        let note = self.midi_notes_set[usize::from(self.select_beat % 8)];
+        let note = self.midi_notes_set[usize::from(self.played_beat() % 8)];
         let velocity = (120 * i32::from(self.retrig_count))
             .checked_div(i32::from(self.retrig_max))
             .unwrap_or(0) as u8;
@@ -1198,7 +1216,7 @@ impl Firmware {
         self.phase_head = !self.phase_head;
         self.phase_xfade = 1 << HEAD_SHIFT;
         let head = usize::from(self.phase_head);
-        self.phase_sample[head] = u32::from(self.select_beat)
+        self.phase_sample[head] = u32::from(self.played_beat())
             .wrapping_mul(self.sample_frames_per_slice << FLAG_HALF_TIME);
         self.phase_retrig = 0;
     }
@@ -1211,23 +1229,28 @@ impl Firmware {
             let sample = u32::from(self.sample);
             let head = usize::from(self.phase_head);
             if self.phase_xfade == 0 {
-                self.audio_now = self.bank.raw_val(sample, self.phase_sample[head]);
+                self.audio_now = self
+                    .bank
+                    .raw_val(sample, self.read_frame(self.phase_sample[head]));
             } else {
                 self.phase_xfade -= 1;
-                let u = u32::from(self.bank.raw_val(sample, self.phase_sample[head]))
-                    .wrapping_mul((1 << HEAD_SHIFT) - self.phase_xfade);
-                let v = u32::from(self.bank.raw_val(sample, self.phase_sample[1 - head]))
-                    .wrapping_mul(self.phase_xfade);
+                let [now, before] = [head, 1 - head].map(|head| {
+                    let frame = self.read_frame(self.phase_sample[head]);
+                    self.bank.raw_val(sample, frame)
+                });
+                let u = u32::from(now).wrapping_mul((1 << HEAD_SHIFT) - self.phase_xfade);
+                let v = u32::from(before).wrapping_mul(self.phase_xfade);
                 self.audio_now = (u.wrapping_add(v) >> HEAD_SHIFT) as u8;
             }
         }
 
         // <volume>
-        if self.volume_reduce >= VOLUME_REDUCE_MAX {
+        let vr = self.reduced_by();
+        if vr >= i32::from(VOLUME_REDUCE_MAX) {
             self.audio_now = 128;
         }
         if self.audio_now != 128 {
-            let d = i32::from(self.distortion);
+            let d = self.fold();
             if d > 0 {
                 let a = i32::from(self.audio_now);
                 let div = (d >> 4) + 1;
@@ -1243,7 +1266,6 @@ impl Firmware {
                     self.audio_now = (128 - (128 - i32::from(self.audio_now)) / div) as u8;
                 }
             }
-            let vr = i32::from(self.volume_reduce);
             if vr > 0 {
                 if self.audio_now > 128 {
                     self.audio_now = (i32::from(self.audio_now) - vr) as u8;
@@ -1273,7 +1295,8 @@ impl Firmware {
         // <filter>: the cutoff can go negative during a retrigger; filter_lpf() clamps it.
         let fc = i32::from(self.filter_fc)
             - i32::from(self.retrig_filter) * i32::from(self.retrig_filter_change)
-            - i32::from(self.button_filter);
+            - i32::from(self.button_filter)
+            + self.offsets.filter;
         if fc <= LPF_MAX {
             self.audio_now = self
                 .lpf

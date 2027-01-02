@@ -202,6 +202,7 @@ impl Firmware {
             self.sample_set = self.sample_change;
             self.sample_add = 0;
             self.sample = self.sample_set;
+            self.sample_moved = 0;
             self.refresh_sample_timing(self.sample);
             self.select_beat %= self.sample_beats;
             let pos = u32::from(self.select_beat).wrapping_mul(self.sample_frames_per_slice);
@@ -312,6 +313,7 @@ impl Firmware {
                 self.sample_set = self.sample_change;
                 self.sample_add = 0;
                 self.sample = self.sample_set;
+                self.sample_moved = 0;
                 self.refresh_sample_timing(self.sample);
             }
         }

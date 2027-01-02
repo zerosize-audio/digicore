@@ -7,6 +7,7 @@ use nih_plug_egui::EguiState;
 use serde::{Deserialize, Serialize};
 
 use crate::EDITOR_SIZE;
+use crate::xmod::Seat;
 
 /// Size of the firmware's settings page.
 pub const SETTINGS_PAGE: usize = 256;
@@ -213,6 +214,10 @@ pub struct DigicoreParams {
     #[persist = "settings-page"]
     pub settings_page: Arc<Mutex<Vec<u8>>>,
 
+    /// digicore's place among the other synths, with its routes.
+    #[persist = "xmod"]
+    pub xmod: Seat,
+
     /// Selector, 1-8 (ADC0).
     #[id = "selector"]
     pub selector: IntParam,
@@ -245,6 +250,30 @@ pub struct DigicoreParams {
     /// Output gain after the DAC stage, −60 to +12 dB.
     #[id = "output"]
     pub output: FloatParam,
+
+    /// The macros: sources for all synths, and nothing in this one.
+    #[id = "macro1"]
+    pub macro1: FloatParam,
+    #[id = "macro2"]
+    pub macro2: FloatParam,
+    #[id = "macro3"]
+    pub macro3: FloatParam,
+    #[id = "macro4"]
+    pub macro4: FloatParam,
+}
+
+impl DigicoreParams {
+    #[must_use]
+    pub fn macros(&self) -> [f32; 4] {
+        [&self.macro1, &self.macro2, &self.macro3, &self.macro4].map(FloatParam::value)
+    }
+}
+
+fn macro_param(name: &str) -> FloatParam {
+    FloatParam::new(name, 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
+        .with_value_to_string(formatters::v2s_f32_percentage(0))
+        .with_string_to_value(formatters::s2v_f32_percentage())
+        .with_unit("%")
 }
 
 /// A momentary pad.
@@ -263,6 +292,7 @@ impl Default for DigicoreParams {
             editor_state: EguiState::from_size(EDITOR_SIZE.0, EDITOR_SIZE.1),
             state: Arc::new(RwLock::new(PersistedState::default())),
             settings_page: Arc::new(Mutex::new(Vec::with_capacity(SETTINGS_PAGE))),
+            xmod: Seat::default(),
             selector: IntParam::new("Selector", 1, IntRange::Linear { min: 1, max: 8 }),
             knob_a: FloatParam::new("Function A", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_value_to_string(formatters::v2s_f32_percentage(0))
@@ -301,6 +331,10 @@ impl Default for DigicoreParams {
             .with_unit(" dB")
             .with_value_to_string(formatters::v2s_f32_gain_to_db(1))
             .with_string_to_value(formatters::s2v_f32_gain_to_db()),
+            macro1: macro_param("Macro 1"),
+            macro2: macro_param("Macro 2"),
+            macro3: macro_param("Macro 3"),
+            macro4: macro_param("Macro 4"),
         }
     }
 }
